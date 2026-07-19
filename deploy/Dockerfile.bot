@@ -1,0 +1,22 @@
+# Railway / cloud: bot service
+FROM node:20-alpine AS base
+RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
+WORKDIR /app
+
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY packages/shared/package.json packages/shared/
+COPY packages/db/package.json packages/db/
+COPY apps/bot/package.json apps/bot/
+COPY apps/api/package.json apps/api/
+COPY apps/dashboard/package.json apps/dashboard/
+RUN pnpm install --frozen-lockfile
+
+COPY . .
+RUN pnpm --filter @smokey/shared build \
+ && pnpm --filter @smokey/db generate \
+ && pnpm --filter @smokey/db build \
+ && pnpm --filter @smokey/bot build
+
+ENV NODE_ENV=production
+WORKDIR /app/apps/bot
+CMD ["node", "dist/index.js"]

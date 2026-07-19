@@ -1,0 +1,205 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Guild {
+  id        String   @id
+  name      String?
+  settings  Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  staffRoles   StaffRole[]
+  cases        Case[]
+  warnings     Warning[]
+  punishments  Punishment[]
+  filterLists  FilterList[]
+  automodRules AutoModRule[]
+  modLogs      ModLog[]
+  raidEvents   RaidEvent[]
+  evidence     Evidence[]
+  staffNotes   StaffNote[]
+}
+
+model StaffRole {
+  id        String   @id @default(cuid())
+  guildId   String
+  roleId    String
+  rank      Int
+  createdAt DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, roleId])
+  @@index([guildId])
+}
+
+model Case {
+  id           String     @id @default(cuid())
+  guildId      String
+  caseNumber   Int
+  targetId     String
+  moderatorId  String
+  type         String
+  reason       String
+  status       String     @default("OPEN")
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  closedAt     DateTime?
+
+  guild      Guild        @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  warnings   Warning[]
+  evidence   Evidence[]
+  notes      StaffNote[]
+  punishment Punishment?
+
+  @@unique([guildId, caseNumber])
+  @@index([guildId, targetId])
+  @@index([guildId, status])
+}
+
+model Warning {
+  id         String    @id @default(cuid())
+  guildId    String
+  caseId     String
+  targetId   String
+  reason     String
+  active     Boolean   @default(true)
+  expiresAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  case  Case  @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, targetId, active])
+}
+
+model Punishment {
+  id             String    @id @default(cuid())
+  guildId        String
+  caseId         String    @unique
+  targetId       String
+  type           String
+  active         Boolean   @default(true)
+  expiresAt      DateTime?
+  restorePayload Json?
+  createdAt      DateTime  @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  case  Case  @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, targetId, active])
+  @@index([active, expiresAt])
+}
+
+model Evidence {
+  id          String   @id @default(cuid())
+  guildId     String
+  caseId      String?
+  messageId   String?
+  channelId   String?
+  authorId    String?
+  content     String?
+  attachments Json     @default("[]")
+  messageUrl  String?
+  createdAt   DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  case  Case? @relation(fields: [caseId], references: [id], onDelete: SetNull)
+
+  @@index([guildId, caseId])
+}
+
+model StaffNote {
+  id          String   @id @default(cuid())
+  guildId     String
+  caseId      String?
+  targetId    String
+  authorId    String
+  content     String
+  noteType    String   @default("INTERNAL")
+  createdAt   DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  case  Case? @relation(fields: [caseId], references: [id], onDelete: SetNull)
+
+  @@index([guildId, targetId])
+}
+
+model FilterList {
+  id        String   @id @default(cuid())
+  guildId   String
+  type      String
+  pattern   String
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, type, enabled])
+}
+
+model AutoModRule {
+  id         String   @id @default(cuid())
+  guildId    String
+  name       String
+  enabled    Boolean  @default(true)
+  priority   Int      @default(100)
+  conditions Json
+  actions    Json
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, enabled, priority])
+}
+
+model ModLog {
+  id        String   @id @default(cuid())
+  guildId   String
+  eventType String
+  actorId   String?
+  targetId  String?
+  channelId String?
+  payload   Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, createdAt])
+  @@index([guildId, eventType])
+}
+
+model RaidEvent {
+  id          String   @id @default(cuid())
+  guildId     String
+  joinCount   Int
+  windowSec   Int
+  actions     Json     @default("[]")
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  resolvedAt  DateTime?
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, active])
+}
+
+model DashboardSession {
+  id           String   @id @default(cuid())
+  userId       String
+  username     String
+  avatar       String?
+  accessToken  String
+  refreshToken String?
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+}

@@ -1,0 +1,22 @@
+{
+  "name": "smokeys-discord-bot",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Smokey's Discord Bot — self-hosted moderation suite",
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter @smokey/bot --filter @smokey/api --filter @smokey/dashboard run dev",
+    "dev:bot": "pnpm --filter @smokey/bot dev",
+    "dev:api": "pnpm --filter @smokey/api dev",
+    "dev:dashboard": "pnpm --filter @smokey/dashboard dev",
+    "build": "pnpm --filter @smokey/shared build && pnpm --filter @smokey/db build && pnpm --filter @smokey/bot build && pnpm --filter @smokey/api build && pnpm --filter @smokey/dashboard build",
+    "db:generate": "pnpm --filter @smokey/db generate",
+    "db:migrate": "pnpm --filter @smokey/db migrate",
+    "db:push": "pnpm --filter @smokey/db push",
+    "register-commands": "pnpm --filter @smokey/bot register-commands",
+    "lint": "pnpm -r run lint --if-present"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "pnpm@9.15.0"
+}

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.next/
+.env
+.env.local
+*.log
+data/
+coverage/
+.turbo/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+packages/db/prisma/*.db
+packages/db/prisma/*.db-journal
