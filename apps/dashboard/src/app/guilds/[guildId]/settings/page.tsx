@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { API_URL } from "@/lib/api";
 
@@ -27,6 +27,27 @@ type Meta = {
   roles: Array<{ id: string; name: string }>;
 };
 
+function ChannelSelect({
+  value,
+  onChange,
+  channels,
+}: {
+  value: string | null;
+  onChange: (id: string | null) => void;
+  channels: Array<{ id: string; name: string }>;
+}) {
+  return (
+    <select value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
+      <option value="">None</option>
+      {channels.map((c) => (
+        <option key={c.id} value={c.id}>
+          #{c.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export default function SettingsPage() {
   const params = useParams<{ guildId: string }>();
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -49,6 +70,26 @@ export default function SettingsPage() {
       .catch(() => setStatus("Failed to load settings"));
   }, [params.guildId]);
 
+  const channelName = useMemo(() => {
+    const map = new Map((meta?.channels ?? []).map((c) => [c.id, c.name]));
+    return (id: string | null) => (id ? map.get(id) ?? id : "None");
+  }, [meta]);
+
+  const welcomeLogsMixed =
+    settings?.welcomeChannelId &&
+    settings.memberLogChannelId &&
+    settings.welcomeChannelId === settings.memberLogChannelId;
+
+  const suggestedLogsId = useMemo(() => {
+    const channels = meta?.channels ?? [];
+    return (
+      channels.find((c) => c.name === "server-logs")?.id ??
+      channels.find((c) => c.name === "owner-chat")?.id ??
+      channels.find((c) => /log/i.test(c.name))?.id ??
+      null
+    );
+  }, [meta]);
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!settings) return;
@@ -62,195 +103,223 @@ export default function SettingsPage() {
     setStatus(res.ok ? "Saved" : "Save failed");
   }
 
+  async function fixWelcomeLogsMix() {
+    if (!settings) return;
+    const next = {
+      ...settings,
+      memberLogChannelId: suggestedLogsId,
+      modLogChannelId: settings.modLogChannelId === settings.welcomeChannelId
+        ? suggestedLogsId
+        : settings.modLogChannelId,
+      messageLogChannelId:
+        settings.messageLogChannelId === settings.welcomeChannelId
+          ? suggestedLogsId
+          : settings.messageLogChannelId,
+    };
+    setSettings(next);
+    setStatus("Saving fix…");
+    const res = await fetch(`${API_URL}/guilds/${params.guildId}/settings`, {
+      method: "PATCH",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(next),
+    });
+    setStatus(
+      res.ok
+        ? suggestedLogsId
+          ? `Fixed — role updates now go to #${channelName(suggestedLogsId)}`
+          : "Cleared member log from welcome (pick a logs channel below)"
+        : "Fix failed",
+    );
+  }
+
   if (!settings) return <p className="muted">{status ?? "Loading…"}</p>;
 
   const channelOptions = meta?.channels ?? [];
   const roleOptions = meta?.roles ?? [];
 
   return (
-    <section className="panel">
-      <h2>Server settings</h2>
-      <p className="muted">Pick channels and roles from the lists — no copying IDs.</p>
-      <form className="stack" onSubmit={save}>
-        <label>
-          <span>AutoMod enabled</span>
-          <input
-            type="checkbox"
-            checked={settings.automodEnabled}
-            onChange={(e) => setSettings({ ...settings, automodEnabled: e.target.checked })}
-          />
-        </label>
-        <label>
-          <span>Anti-raid enabled</span>
-          <input
-            type="checkbox"
-            checked={settings.antiRaidEnabled}
-            onChange={(e) => setSettings({ ...settings, antiRaidEnabled: e.target.checked })}
-          />
-        </label>
-        <label>
-          <span>Block invites</span>
-          <input
-            type="checkbox"
-            checked={settings.blockInvites}
-            onChange={(e) => setSettings({ ...settings, blockInvites: e.target.checked })}
-          />
-        </label>
-        <label>
-          <span>Block scam heuristics</span>
-          <input
-            type="checkbox"
-            checked={settings.blockScams}
-            onChange={(e) => setSettings({ ...settings, blockScams: e.target.checked })}
-          />
-        </label>
-
-        <label>
-          Mod log channel
-          <select
-            value={settings.modLogChannelId ?? ""}
-            onChange={(e) =>
-              setSettings({ ...settings, modLogChannelId: e.target.value || null })
-            }
-          >
-            <option value="">None</option>
-            {channelOptions.map((c) => (
-              <option key={c.id} value={c.id}>
-                #{c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Message log channel
-          <select
-            value={settings.messageLogChannelId ?? ""}
-            onChange={(e) =>
-              setSettings({ ...settings, messageLogChannelId: e.target.value || null })
-            }
-          >
-            <option value="">None</option>
-            {channelOptions.map((c) => (
-              <option key={c.id} value={c.id}>
-                #{c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Member log channel
-          <select
-            value={settings.memberLogChannelId ?? ""}
-            onChange={(e) =>
-              setSettings({ ...settings, memberLogChannelId: e.target.value || null })
-            }
-          >
-            <option value="">None</option>
-            {channelOptions.map((c) => (
-              <option key={c.id} value={c.id}>
-                #{c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Raid alert channel
-          <select
-            value={settings.raidAlertChannelId ?? ""}
-            onChange={(e) =>
-              setSettings({ ...settings, raidAlertChannelId: e.target.value || null })
-            }
-          >
-            <option value="">None</option>
-            {channelOptions.map((c) => (
-              <option key={c.id} value={c.id}>
-                #{c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Raid alert role
-          <select
-            value={settings.modAlertRoleId ?? ""}
-            onChange={(e) => setSettings({ ...settings, modAlertRoleId: e.target.value || null })}
-          >
-            <option value="">None</option>
-            {roleOptions.map((r) => (
-              <option key={r.id} value={r.id}>
-                @{r.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label>
-          <span>Staff-only join notices enabled</span>
-          <input
-            type="checkbox"
-            checked={settings.welcomeEnabled}
-            onChange={(e) => setSettings({ ...settings, welcomeEnabled: e.target.checked })}
-          />
-        </label>
-        <label>
-          Joins / welcome channel (staff only)
-          <select
-            value={settings.welcomeChannelId ?? ""}
-            onChange={(e) =>
-              setSettings({ ...settings, welcomeChannelId: e.target.value || null })
-            }
-          >
-            <option value="">None</option>
-            {channelOptions.map((c) => (
-              <option key={c.id} value={c.id}>
-                #{c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Auto-role for new joiners (People)
-          <select
-            value={settings.autoRoleId ?? ""}
-            onChange={(e) => setSettings({ ...settings, autoRoleId: e.target.value || null })}
-          >
-            <option value="">None</option>
-            {roleOptions.map((r) => (
-              <option key={r.id} value={r.id}>
-                @{r.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label>
-          Raid join threshold
-          <input
-            type="number"
-            value={settings.raidJoinThreshold}
-            onChange={(e) =>
-              setSettings({ ...settings, raidJoinThreshold: Number(e.target.value) })
-            }
-          />
-        </label>
-        <label>
-          Raid window (seconds)
-          <input
-            type="number"
-            value={settings.raidJoinWindowSeconds}
-            onChange={(e) =>
-              setSettings({ ...settings, raidJoinWindowSeconds: Number(e.target.value) })
-            }
-          />
-        </label>
-
-        <div className="row">
-          <button className="btn" type="submit">
-            Save settings
+    <div style={{ display: "grid", gap: "1rem" }}>
+      {welcomeLogsMixed && (
+        <section className="panel" style={{ borderColor: "var(--danger, #c0392b)" }}>
+          <h3>Role updates are going to welcome</h3>
+          <p>
+            Right now <strong>member logs</strong> (role changes, nicknames) and{" "}
+            <strong>welcome</strong> point at the same channel (#{channelName(settings.welcomeChannelId)}
+            ). That&apos;s why you see &quot;Roles updated&quot; in welcome.
+          </p>
+          <button className="btn" type="button" onClick={fixWelcomeLogsMix}>
+            {suggestedLogsId
+              ? `Move role logs to #${channelName(suggestedLogsId)}`
+              : "Clear role logs from welcome"}
           </button>
-          {status && <span className="muted">{status}</span>}
-        </div>
-      </form>
-    </section>
+        </section>
+      )}
+
+      <section className="panel">
+        <h2>Server settings</h2>
+        <p className="muted">
+          Welcome is only for join messages. Role updates and other noise belong in a separate logs
+          channel (usually #server-logs or #owner-chat).
+        </p>
+        <form className="stack" onSubmit={save}>
+          <h3>Welcome (joins only)</h3>
+          <label>
+            <span>Post a welcome when someone joins</span>
+            <input
+              type="checkbox"
+              checked={settings.welcomeEnabled}
+              onChange={(e) => setSettings({ ...settings, welcomeEnabled: e.target.checked })}
+            />
+          </label>
+          <label>
+            Welcome channel
+            <span className="muted" style={{ display: "block", fontWeight: 400 }}>
+              Only join greetings — not role updates.
+            </span>
+            <ChannelSelect
+              value={settings.welcomeChannelId}
+              onChange={(id) => setSettings({ ...settings, welcomeChannelId: id })}
+              channels={channelOptions}
+            />
+          </label>
+          <label>
+            Auto-role for new joiners
+            <span className="muted" style={{ display: "block", fontWeight: 400 }}>
+              Optional. Leave as None if you don&apos;t want an automatic role.
+            </span>
+            <select
+              value={settings.autoRoleId ?? ""}
+              onChange={(e) => setSettings({ ...settings, autoRoleId: e.target.value || null })}
+            >
+              <option value="">None</option>
+              {roleOptions.map((r) => (
+                <option key={r.id} value={r.id}>
+                  @{r.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <h3 style={{ marginTop: "1rem" }}>Logs (staff noise)</h3>
+          <label>
+            Member log channel
+            <span className="muted" style={{ display: "block", fontWeight: 400 }}>
+              Role updates, nickname changes. Keep this out of #welcome.
+            </span>
+            <ChannelSelect
+              value={settings.memberLogChannelId}
+              onChange={(id) => setSettings({ ...settings, memberLogChannelId: id })}
+              channels={channelOptions}
+            />
+          </label>
+          <label>
+            Mod log channel
+            <span className="muted" style={{ display: "block", fontWeight: 400 }}>
+              Warns, kicks, bans, timeouts.
+            </span>
+            <ChannelSelect
+              value={settings.modLogChannelId}
+              onChange={(id) => setSettings({ ...settings, modLogChannelId: id })}
+              channels={channelOptions}
+            />
+          </label>
+          <label>
+            Message log channel
+            <span className="muted" style={{ display: "block", fontWeight: 400 }}>
+              Deleted / edited messages.
+            </span>
+            <ChannelSelect
+              value={settings.messageLogChannelId}
+              onChange={(id) => setSettings({ ...settings, messageLogChannelId: id })}
+              channels={channelOptions}
+            />
+          </label>
+          <label>
+            Raid alert channel
+            <ChannelSelect
+              value={settings.raidAlertChannelId}
+              onChange={(id) => setSettings({ ...settings, raidAlertChannelId: id })}
+              channels={channelOptions}
+            />
+          </label>
+          <label>
+            Raid alert role (who gets pinged)
+            <select
+              value={settings.modAlertRoleId ?? ""}
+              onChange={(e) => setSettings({ ...settings, modAlertRoleId: e.target.value || null })}
+            >
+              <option value="">None</option>
+              {roleOptions.map((r) => (
+                <option key={r.id} value={r.id}>
+                  @{r.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <h3 style={{ marginTop: "1rem" }}>Safety</h3>
+          <label>
+            <span>AutoMod enabled</span>
+            <input
+              type="checkbox"
+              checked={settings.automodEnabled}
+              onChange={(e) => setSettings({ ...settings, automodEnabled: e.target.checked })}
+            />
+          </label>
+          <label>
+            <span>Anti-raid enabled</span>
+            <input
+              type="checkbox"
+              checked={settings.antiRaidEnabled}
+              onChange={(e) => setSettings({ ...settings, antiRaidEnabled: e.target.checked })}
+            />
+          </label>
+          <label>
+            <span>Block invites</span>
+            <input
+              type="checkbox"
+              checked={settings.blockInvites}
+              onChange={(e) => setSettings({ ...settings, blockInvites: e.target.checked })}
+            />
+          </label>
+          <label>
+            <span>Block scam heuristics</span>
+            <input
+              type="checkbox"
+              checked={settings.blockScams}
+              onChange={(e) => setSettings({ ...settings, blockScams: e.target.checked })}
+            />
+          </label>
+          <label>
+            Raid join threshold
+            <input
+              type="number"
+              value={settings.raidJoinThreshold}
+              onChange={(e) =>
+                setSettings({ ...settings, raidJoinThreshold: Number(e.target.value) })
+              }
+            />
+          </label>
+          <label>
+            Raid window (seconds)
+            <input
+              type="number"
+              value={settings.raidJoinWindowSeconds}
+              onChange={(e) =>
+                setSettings({ ...settings, raidJoinWindowSeconds: Number(e.target.value) })
+              }
+            />
+          </label>
+
+          <div className="row">
+            <button className="btn" type="submit">
+              Save settings
+            </button>
+            {status && <span className="muted">{status}</span>}
+          </div>
+        </form>
+      </section>
+    </div>
   );
 }

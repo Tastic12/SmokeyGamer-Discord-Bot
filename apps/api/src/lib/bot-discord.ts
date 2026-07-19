@@ -137,6 +137,13 @@ export async function addRole(guildId: string, userId: string, roleId: string, r
   });
 }
 
+export async function removeRole(guildId: string, userId: string, roleId: string, reason: string) {
+  return botFetch(`/guilds/${guildId}/members/${userId}/roles/${roleId}`, {
+    method: "DELETE",
+    headers: { "X-Audit-Log-Reason": reason.slice(0, 512) },
+  });
+}
+
 export async function editChannelPermissions(
   channelId: string,
   overwriteId: string,

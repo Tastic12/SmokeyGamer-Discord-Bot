@@ -4,6 +4,7 @@ import { GuildSettingsSchema } from "@smokey/shared";
 import { fetchUserGuilds, hasManageGuild } from "../lib/discord.js";
 import { requireSession } from "../lib/session.js";
 import {
+  addRole,
   banMember,
   botGuilds,
   getGuild,
@@ -12,6 +13,7 @@ import {
   getGuildRoles,
   kickMember,
   listGuildMembers,
+  removeRole,
   searchGuildMembers,
   setLockdown,
   timeoutMember,
@@ -128,6 +130,7 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
           botStaffRank: staffByRole.get(r.id) ?? null,
           permissionLabels: decoded.labels,
           importantPermissions: decoded.important,
+          importantPlain: decoded.importantPlain,
           isAdmin: decoded.isAdmin,
         };
       })
@@ -150,18 +153,108 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
           displayName: m.nick || m.user!.global_name || m.user!.username || "unknown",
           username: m.user!.username ?? "unknown",
           isOwner,
+          roleIds: m.roles,
           roles: memberRoles
             .sort((a, b) => b.position - a.position)
-            .map((r) => ({ id: r.id, name: r.name, color: r.color })),
+            .map((r) => ({
+              id: r.id,
+              name: r.name,
+              color: r.color,
+              managed: r.managed,
+              importantPermissions: decodePermissionFlags(r.permissions).important,
+            })),
           importantPermissions: isOwner
             ? ["Server Owner (full control)"]
             : decoded.important,
+          importantPlain: isOwner
+            ? [
+                {
+                  label: "Server Owner",
+                  plain: "Discord owner — full control of the server.",
+                },
+              ]
+            : decoded.importantPlain,
           isAdmin: isOwner || decoded.isAdmin,
+          needsReview: !isOwner && decoded.important.length > 0,
         };
       })
       .sort((a, b) => a.displayName.localeCompare(b.displayName));
 
-    return { roles: roleRows, members: people };
+    const assignableRoles = roles
+      .filter((r) => r.name !== "@everyone" && !r.managed)
+      .sort((a, b) => b.position - a.position)
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        color: r.color,
+        importantPermissions: decodePermissionFlags(r.permissions).important,
+        isAdmin: decodePermissionFlags(r.permissions).isAdmin,
+      }));
+
+    return {
+      roles: roleRows,
+      members: people,
+      assignableRoles,
+      reviewCount: people.filter((p) => p.needsReview).length,
+    };
+  });
+
+  app.post<{
+    Params: { guildId: string; userId: string };
+    Body: { roleId: string };
+  }>("/:guildId/members/:userId/roles", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+    const roleId = req.body.roleId?.trim();
+    if (!roleId) throw Object.assign(new Error("roleId required"), { statusCode: 400 });
+
+    const [roles, guildInfo] = await Promise.all([
+      getGuildRoles(req.params.guildId),
+      getGuild(req.params.guildId),
+    ]);
+    const role = roles.find((r) => r.id === roleId);
+    if (!role || role.managed || role.name === "@everyone") {
+      throw Object.assign(new Error("That role can’t be assigned from the dashboard"), {
+        statusCode: 400,
+      });
+    }
+    // Never grant Owner role to anyone except Discord server owner
+    if (/^owners?$/i.test(role.name) && req.params.userId !== guildInfo.owner_id) {
+      throw Object.assign(new Error("Owner role is only for the Discord server owner"), {
+        statusCode: 403,
+      });
+    }
+
+    await addRole(
+      req.params.guildId,
+      req.params.userId,
+      roleId,
+      `Dashboard role add by ${session.userId}`,
+    );
+    return { ok: true };
+  });
+
+  app.delete<{
+    Params: { guildId: string; userId: string; roleId: string };
+  }>("/:guildId/members/:userId/roles/:roleId", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+
+    const roles = await getGuildRoles(req.params.guildId);
+    const role = roles.find((r) => r.id === req.params.roleId);
+    if (!role || role.managed || role.name === "@everyone") {
+      throw Object.assign(new Error("That role can’t be removed from the dashboard"), {
+        statusCode: 400,
+      });
+    }
+
+    await removeRole(
+      req.params.guildId,
+      req.params.userId,
+      req.params.roleId,
+      `Dashboard role remove by ${session.userId}`,
+    );
+    return { ok: true };
   });
 
   app.get<{

@@ -270,10 +270,13 @@ export async function applyTemplate(options: {
     log.push(`channels.archived:${archived}`);
   }
 
-  // Wire bot settings: #welcome; Judges for mod alerts; no auto Peasants/Newcomer
+  // Wire bot settings:
+  // #welcome = join greetings only
+  // #server-logs (or owner-chat) = role updates / nicknames / mod noise
   const welcomeId =
     channelIdByKey.get("welcome") ?? channelIdByKey.get("joins");
-  const staffLogId =
+  const logsId =
+    channelIdByKey.get("server-logs") ??
     channelIdByKey.get("owner-chat") ??
     channelIdByKey.get("admin-logs") ??
     channelIdByKey.get("mod-logs");
@@ -291,15 +294,22 @@ export async function applyTemplate(options: {
     update: {},
   });
   const current = GuildSettingsSchema.parse(guildRow.settings ?? {});
+  // If member logs were wrongly pointed at welcome, move them to the logs channel
+  const memberLogWasWelcome =
+    current.memberLogChannelId &&
+    welcomeId &&
+    current.memberLogChannelId === welcomeId;
+
   const next = GuildSettingsSchema.parse({
     ...current,
     welcomeEnabled: Boolean(welcomeId ?? current.welcomeChannelId),
     welcomeChannelId: welcomeId ?? current.welcomeChannelId,
     autoRoleId: null,
-    modLogChannelId: staffLogId ?? current.modLogChannelId,
-    messageLogChannelId: staffLogId ?? current.messageLogChannelId,
-    memberLogChannelId: welcomeId ?? current.memberLogChannelId,
-    raidAlertChannelId: staffLogId ?? current.raidAlertChannelId,
+    modLogChannelId: logsId ?? current.modLogChannelId,
+    messageLogChannelId: logsId ?? current.messageLogChannelId,
+    // Never keep role-update logs on #welcome
+    memberLogChannelId: logsId ?? (memberLogWasWelcome ? null : current.memberLogChannelId),
+    raidAlertChannelId: logsId ?? current.raidAlertChannelId,
     modAlertRoleId: staffRoleId ?? current.modAlertRoleId,
   });
   await prisma.guild.update({
@@ -416,6 +426,7 @@ function channelNameAliases(canonical: string): string[] {
       "abi-builds",
     ],
     "owner-chat": ["owner-chat", "owner", "owners"],
+    "server-logs": ["server-logs", "logs", "mod-logs", "admin-logs"],
     welcome: ["welcome", "joins"],
     afk: ["afk", "afk-channel"],
     general: ["general", "chat"],

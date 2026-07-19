@@ -143,6 +143,14 @@ export const SMOKEY_FRIENDS_GAMING: ServerTemplate = {
       access: ["owner"],
     },
     {
+      key: "server-logs",
+      name: "server-logs",
+      type: "text",
+      parentKey: "cat_owner",
+      topic: "Role updates, joins/leaves, nicknames — not the public welcome chat",
+      access: ["owner", "judges"],
+    },
+    {
       key: "owner-vc",
       name: "Owner",
       type: "voice",
