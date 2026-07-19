@@ -3,6 +3,9 @@ dist/
 .next/
 .env
 .env.local
+.env.railway
+.railway-urls.txt
+.railway/
 *.log
 data/
 coverage/

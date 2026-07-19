@@ -11,26 +11,18 @@ Cloud-hosted Discord moderation suite. Phase 1 includes core moderation, cases/w
 - **Cache:** Redis
 - **Hosting:** [Railway](https://railway.app) (recommended) — or Docker anywhere
 
-## Deploy on Railway (recommended)
+## Deploy on Railway (easiest)
 
-You do **not** need a second PC online. Railway runs the bot, API, dashboard, Postgres, and Redis in the cloud.
+**Use the automated script** — details in **[deploy/EASY_SETUP.md](deploy/EASY_SETUP.md)**
 
-Full step-by-step: **[deploy/RAILWAY.md](deploy/RAILWAY.md)**
+```powershell
+railway login
+copy .env.railway.example .env.railway
+notepad .env.railway          # fill Discord secrets
+.\scripts\setup-railway.ps1   # creates everything on Railway
+```
 
-Short version:
-
-1. Create a Railway project → add **PostgreSQL** + **Redis**
-2. Add 4 services from this repo using:
-   - `deploy/Dockerfile.migrate`
-   - `deploy/Dockerfile.bot`
-   - `deploy/Dockerfile.api` (generate public domain)
-   - `deploy/Dockerfile.dashboard` (generate public domain)
-3. Set Discord tokens + `DATABASE_URL` / `REDIS_URL` from the plugins
-4. Set production URLs (`API_PUBLIC_URL`, `DASHBOARD_URL`, `CORS_ORIGIN`, `DISCORD_REDIRECT_URI`, `NEXT_PUBLIC_API_URL`)
-5. Set `COOKIE_SAME_SITE=none` and `NODE_ENV=production`
-6. Add the API callback URL in the Discord Developer Portal
-7. Run migrations, then `pnpm register-commands` from your PC
-8. Open the dashboard → Login with Discord
+Manual UI steps (if you prefer clicking): **[deploy/RAILWAY.md](deploy/RAILWAY.md)**
 
 ## Discord application setup
 
