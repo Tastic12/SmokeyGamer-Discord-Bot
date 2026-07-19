@@ -12,10 +12,20 @@ type Template = {
   channelCount: number;
 };
 
+type ChannelRow = {
+  id: string;
+  name: string;
+  typeLabel: string;
+  parentName: string | null;
+};
+
 type SnapshotResponse = {
   takenAt: string;
   channelCount: number;
   roleCount: number;
+  categories: ChannelRow[];
+  textChannels: ChannelRow[];
+  voiceChannels: ChannelRow[];
   roles: Array<{ id: string; name: string }>;
   snapshot: unknown;
 };
@@ -23,6 +33,9 @@ type SnapshotResponse = {
 type Plan = {
   createRoles: Array<{ key: string; name: string }>;
   createChannels: Array<{ key: string; name: string; type: string }>;
+  reuseRoles: Array<{ key: string; name: string; existingId: string }>;
+  reuseChannels: Array<{ key: string; name: string; type: string; existingId: string }>;
+  keepAsIsChannels: Array<{ id: string; name: string; type: string }>;
   roleMappingSuggestions: Array<{
     oldRoleId: string;
     oldName: string;
@@ -37,7 +50,7 @@ export default function OrganizePage() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [templateId, setTemplateId] = useState("smokey-friends-gaming");
   const [snapshot, setSnapshot] = useState<SnapshotResponse | null>(null);
-  const [archive, setArchive] = useState(true);
+  const [archive, setArchive] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<string | null>(null);
@@ -51,7 +64,7 @@ export default function OrganizePage() {
   }, []);
 
   async function takeSnapshot() {
-    setStatus("Reading your server…");
+    setStatus("Reading your current server…");
     const res = await fetch(`${API_URL}/organizer/${params.guildId}/snapshot`, {
       credentials: "include",
     });
@@ -61,13 +74,14 @@ export default function OrganizePage() {
     }
     const data = (await res.json()) as SnapshotResponse;
     setSnapshot(data);
-    setStatus(`Snapshot ready: ${data.roleCount} roles, ${data.channelCount} channels`);
-    setStep(2);
+    setPlan(null);
+    setStatus(null);
+    setStep(1);
   }
 
   async function preview() {
     if (!snapshot) return;
-    setStatus("Building preview…");
+    setStatus("Comparing template to what you already have…");
     const res = await fetch(`${API_URL}/organizer/${params.guildId}/preview`, {
       method: "POST",
       credentials: "include",
@@ -94,9 +108,11 @@ export default function OrganizePage() {
   }
 
   async function apply() {
-    if (!confirm("Apply this cleanup? People keep their access via role mapping. Old channels can be archived (renamed), not deleted.")) {
-      return;
-    }
+    const msg = archive
+      ? "Apply changes? Matching channels/roles are reused. Extra channels will be archived (renamed), not deleted."
+      : "Apply changes? Matching channels/roles are reused. Everything else stays exactly as it is (nothing archived).";
+    if (!confirm(msg)) return;
+
     setStatus("Applying — this can take a minute…");
     const res = await fetch(`${API_URL}/organizer/${params.guildId}/apply`, {
       method: "POST",
@@ -110,24 +126,26 @@ export default function OrganizePage() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setStatus(data.message || "Apply failed");
+      setStatus(data.error || data.message || "Apply failed");
       return;
     }
     setResultLog(data.log ?? []);
-    setStatus("Done — server organized");
+    setStatus("Done");
     setStep(4);
   }
 
   const templateKeys = Array.from(
     new Set([
+      "judge",
+      "solicitors",
+      "peasants",
       "owner",
       "admin",
-      "gamer",
-      "people",
       "mod",
       "friends",
       "member",
       ...(plan?.createRoles.map((r) => r.key) ?? []),
+      ...(plan?.reuseRoles.map((r) => r.key) ?? []),
     ]),
   );
 
@@ -136,32 +154,90 @@ export default function OrganizePage() {
       <section className="panel">
         <h2>Organize server</h2>
         <p className="muted">
-          Tidy roles and channels with a community template. We snapshot first, preview changes,
-          map old roles onto new ones, then apply — members are not kicked and bans are kept.
-        </p>
-        <p>
-          Step <strong>{step}</strong> of 4
+          First we pull what you already have. Then we reuse matching channels/roles and only add
+          what&apos;s missing. Archiving is optional and off by default.
         </p>
       </section>
 
-      {step >= 1 && (
-        <section className="panel">
-          <h3>1. Snapshot</h3>
-          <button className="btn" type="button" onClick={takeSnapshot}>
-            Read current server
-          </button>
-          {snapshot && (
-            <p className="muted">
-              Taken {new Date(snapshot.takenAt).toLocaleString()} · {snapshot.roleCount} roles ·{" "}
-              {snapshot.channelCount} channels
-            </p>
-          )}
-        </section>
-      )}
+      <section className="panel">
+        <h3>1. See what you currently have</h3>
+        <button className="btn" type="button" onClick={takeSnapshot}>
+          Pull current channels & roles
+        </button>
 
-      {step >= 2 && (
+        {snapshot && (
+          <div style={{ marginTop: "1.25rem", display: "grid", gap: "1rem" }}>
+            <p className="muted">
+              Snapshot from {new Date(snapshot.takenAt).toLocaleString()} —{" "}
+              <strong>{snapshot.textChannels.length}</strong> text,{" "}
+              <strong>{snapshot.voiceChannels.length}</strong> voice,{" "}
+              <strong>{snapshot.categories.length}</strong> categories,{" "}
+              <strong>{snapshot.roleCount}</strong> roles
+            </p>
+
+            <div className="grid">
+              <div>
+                <h4>Text channels</h4>
+                <ul>
+                  {snapshot.textChannels.map((c) => (
+                    <li key={c.id}>
+                      #{c.name}
+                      {c.parentName ? (
+                        <span className="muted"> · in {c.parentName}</span>
+                      ) : null}
+                    </li>
+                  ))}
+                  {!snapshot.textChannels.length && <li className="muted">None</li>}
+                </ul>
+              </div>
+              <div>
+                <h4>Voice channels</h4>
+                <ul>
+                  {snapshot.voiceChannels.map((c) => (
+                    <li key={c.id}>
+                      {c.name}
+                      {c.parentName ? (
+                        <span className="muted"> · in {c.parentName}</span>
+                      ) : null}
+                    </li>
+                  ))}
+                  {!snapshot.voiceChannels.length && <li className="muted">None</li>}
+                </ul>
+              </div>
+              <div>
+                <h4>Categories</h4>
+                <ul>
+                  {snapshot.categories.map((c) => (
+                    <li key={c.id}>{c.name}</li>
+                  ))}
+                  {!snapshot.categories.length && <li className="muted">None</li>}
+                </ul>
+              </div>
+              <div>
+                <h4>Roles</h4>
+                <ul>
+                  {snapshot.roles.map((r) => (
+                    <li key={r.id}>@{r.name}</li>
+                  ))}
+                  {!snapshot.roles.length && <li className="muted">None</li>}
+                </ul>
+              </div>
+            </div>
+
+            <button className="btn secondary" type="button" onClick={() => setStep(2)}>
+              Next: choose template
+            </button>
+          </div>
+        )}
+      </section>
+
+      {snapshot && step >= 2 && (
         <section className="panel">
           <h3>2. Choose template</h3>
+          <p className="muted">
+            If a template channel/role name already exists (e.g. <code>general</code>), we{" "}
+            <strong>keep and use it</strong> — we do not recreate it.
+          </p>
           <div className="grid">
             {templates.map((t) => (
               <label key={t.id} className="panel" style={{ cursor: "pointer" }}>
@@ -173,54 +249,81 @@ export default function OrganizePage() {
                 />{" "}
                 <strong>{t.name}</strong>
                 <p className="muted">{t.description}</p>
-                <span className="badge">
-                  {t.roleCount} roles · {t.channelCount} channels
-                </span>
               </label>
             ))}
           </div>
-          <label style={{ marginTop: "1rem" }}>
+          <label style={{ marginTop: "1rem", display: "block" }}>
             <input
               type="checkbox"
               checked={archive}
               onChange={(e) => setArchive(e.target.checked)}
             />{" "}
-            Archive old channels (rename with <code>z-archive-</code> — keeps years of history; you can
-            reopen anytime. Nothing is deleted.)
+            Also archive channels that are <em>not</em> in the template (rename to{" "}
+            <code>z-archive-…</code>). Leave unchecked to keep all existing channels as they are.
           </label>
           <div className="row" style={{ marginTop: "1rem" }}>
-            <button className="btn" type="button" onClick={preview} disabled={!snapshot}>
-              Preview changes
+            <button className="btn" type="button" onClick={preview}>
+              Preview: reuse vs create
             </button>
           </div>
         </section>
       )}
 
-      {step >= 3 && plan && (
+      {plan && step >= 3 && (
         <section className="panel">
-          <h3>3. Preview & role mapping</h3>
-          <p>
-            Will create <strong>{plan.createRoles.length}</strong> roles and{" "}
-            <strong>{plan.createChannels.length}</strong> channels (skips names that already exist).
-          </p>
-          <h4>New roles</h4>
+          <h3>3. Preview</h3>
+
+          <h4>Will reuse (already on your server)</h4>
           <ul>
-            {plan.createRoles.map((r) => (
-              <li key={r.key}>{r.name}</li>
+            {plan.reuseChannels.map((c) => (
+              <li key={c.key}>
+                <span className="badge ok">reuse</span> {c.type}: <strong>{c.name}</strong>
+              </li>
             ))}
-            {!plan.createRoles.length && <li className="muted">None — names already exist</li>}
+            {plan.reuseRoles.map((r) => (
+              <li key={r.key}>
+                <span className="badge ok">reuse</span> role: <strong>@{r.name}</strong>
+              </li>
+            ))}
+            {!plan.reuseChannels.length && !plan.reuseRoles.length && (
+              <li className="muted">Nothing matched by name yet</li>
+            )}
           </ul>
-          <h4>New channels</h4>
+
+          <h4>Will create (missing)</h4>
           <ul>
             {plan.createChannels.map((c) => (
               <li key={c.key}>
+                <span className="badge">new</span> {c.type}: {c.name}
+              </li>
+            ))}
+            {plan.createRoles.map((r) => (
+              <li key={r.key}>
+                <span className="badge">new</span> role: @{r.name}
+              </li>
+            ))}
+            {!plan.createChannels.length && !plan.createRoles.length && (
+              <li className="muted">Nothing new needed</li>
+            )}
+          </ul>
+
+          <h4>Your other existing channels</h4>
+          <p className="muted">
+            {archive
+              ? "These would be archived (renamed). Uncheck archive in step 2 to leave them alone."
+              : "These stay exactly as they are — history untouched."}
+          </p>
+          <ul>
+            {plan.keepAsIsChannels.map((c) => (
+              <li key={c.id}>
                 {c.type}: {c.name}
               </li>
             ))}
-            {!plan.createChannels.length && <li className="muted">None — names already exist</li>}
+            {!plan.keepAsIsChannels.length && <li className="muted">None</li>}
           </ul>
-          <h4>Map old roles → new roles</h4>
-          <p className="muted">People with the old role get the new one added (old role stays).</p>
+
+          <h4>Map old roles → template roles</h4>
+          <p className="muted">People keep access; we add the mapped role (old role stays).</p>
           <table className="table">
             <thead>
               <tr>
@@ -251,8 +354,9 @@ export default function OrganizePage() {
               ))}
             </tbody>
           </table>
+
           <button className="btn" type="button" onClick={apply}>
-            Apply cleanup
+            Apply (reuse existing + add missing only)
           </button>
         </section>
       )}

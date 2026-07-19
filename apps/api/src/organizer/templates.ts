@@ -28,168 +28,86 @@ export type ServerTemplate = {
 };
 
 /**
- * Default layout for Smokey's friends gaming community.
- * Owner = Discord server owner (+ optional Owner role for display).
- * Admins = staff. Gamers = trusted community. People = new joiners (basics only).
+ * Smokey's friends gaming layout — matches how the server is actually used.
+ * Roles: Judge → Solicitors → Peasants (no Owner/Admin ladder).
+ * Text up top; voice is just AFK at the bottom. No rules/announcements.
  */
 export const SMOKEY_FRIENDS_GAMING: ServerTemplate = {
   id: "smokey-friends-gaming",
   name: "Smokey Friends Gaming",
   description:
-    "Owner → Admins → Gamers → People. Admin-only joins/logs, music-box, clips, game-updates. Old channels can be archived, not deleted.",
+    "Judge / Solicitors / Peasants. Reuses general + music; private solicitors & judges chats; AFK voice only. No rules/announcements.",
   roles: [
     {
-      key: "owner",
-      name: "Owner",
-      color: 0xf1c40f,
-      hoist: true,
-      // Nearly full power; true ownership stays with Discord server owner
-      permissions: "8",
-    },
-    {
-      key: "admin",
-      name: "Admin",
+      key: "judge",
+      name: "Judge",
       color: 0xe74c3c,
       hoist: true,
-      // Strong mod powers without forcing Administrator bit — owner can upgrade in Discord
+      // Strong mod powers — Discord server owner still owns the guild
       permissions: "1099780068534",
     },
     {
-      key: "gamer",
-      name: "Gamer",
-      color: 0x2ecc71,
+      key: "solicitors",
+      name: "Solicitors",
+      color: 0x3498db,
       hoist: true,
       permissions: "0",
     },
     {
-      key: "people",
-      name: "People",
+      key: "peasants",
+      name: "Peasants",
       color: 0x95a5a6,
       hoist: true,
       permissions: "0",
     },
   ],
   channels: [
-    { key: "cat_info", name: "INFORMATION", type: "category" },
-    {
-      key: "rules",
-      name: "rules",
-      type: "text",
-      parentKey: "cat_info",
-      topic: "Server rules — please read",
-    },
-    {
-      key: "announcements",
-      name: "announcements",
-      type: "text",
-      parentKey: "cat_info",
-      topic: "Official updates",
-      sendAccess: ["owner", "admin"],
-    },
-
-    { key: "cat_community", name: "COMMUNITY", type: "category", access: ["owner", "admin", "gamer"] },
+    { key: "cat_text", name: "TEXT", type: "category" },
     {
       key: "general",
       name: "general",
       type: "text",
-      parentKey: "cat_community",
-      topic: "Main chat",
-      access: ["owner", "admin", "gamer"],
+      parentKey: "cat_text",
+      topic: "Main chat — everyone hangs out here",
     },
     {
-      key: "music-box",
-      name: "music-box",
+      key: "music",
+      name: "music",
       type: "text",
-      parentKey: "cat_community",
-      topic: "Music bot commands only — keep other chats clean",
-      access: ["owner", "admin", "gamer"],
+      parentKey: "cat_text",
+      topic: "Music box commands — keep other chats clean",
     },
     {
-      key: "clips",
-      name: "clips",
+      key: "mark-score",
+      name: "mark-score",
       type: "text",
-      parentKey: "cat_community",
-      topic: "Upload clips / Twitch highlights / MP4s",
-      access: ["owner", "admin", "gamer"],
+      parentKey: "cat_text",
+      topic: "Scores / mark tracking",
     },
     {
-      key: "game-updates",
-      name: "game-updates",
+      key: "solicitors",
+      name: "solicitors",
       type: "text",
-      parentKey: "cat_community",
-      topic: "Game patches & Steam updates",
-      access: ["owner", "admin", "gamer"],
-    },
-
-    {
-      key: "cat_newcomers",
-      name: "NEWCOMERS",
-      type: "category",
-      access: ["owner", "admin", "people", "gamer"],
+      parentKey: "cat_text",
+      topic: "Solicitors private chat",
+      access: ["judge", "solicitors"],
     },
     {
-      key: "introduce",
-      name: "introduce-yourself",
+      key: "judges",
+      name: "judges",
       type: "text",
-      parentKey: "cat_newcomers",
-      topic: "New people can say hi here",
-      access: ["owner", "admin", "people", "gamer"],
+      parentKey: "cat_text",
+      topic: "Judges only",
+      access: ["judge"],
     },
 
     { key: "cat_voice", name: "VOICE", type: "category" },
     {
-      key: "waiting",
-      name: "Waiting Room",
+      key: "afk",
+      name: "AFK",
       type: "voice",
       parentKey: "cat_voice",
-      access: ["owner", "admin", "people", "gamer"],
-    },
-    {
-      key: "lounge",
-      name: "Lounge",
-      type: "voice",
-      parentKey: "cat_voice",
-      access: ["owner", "admin", "gamer"],
-    },
-    {
-      key: "gaming_vc",
-      name: "Gaming",
-      type: "voice",
-      parentKey: "cat_voice",
-      access: ["owner", "admin", "gamer"],
-    },
-    {
-      key: "admin_vc",
-      name: "Admin Lounge",
-      type: "voice",
-      parentKey: "cat_voice",
-      access: ["owner", "admin"],
-    },
-
-    { key: "cat_staff", name: "STAFF", type: "category", access: ["owner", "admin"] },
-    {
-      key: "joins",
-      name: "joins",
-      type: "text",
-      parentKey: "cat_staff",
-      topic: "Welcome / join notices (staff only — not in public chat)",
-      access: ["owner", "admin"],
-    },
-    {
-      key: "admin-chat",
-      name: "admin-chat",
-      type: "text",
-      parentKey: "cat_staff",
-      topic: "Private staff discussion",
-      access: ["owner", "admin"],
-    },
-    {
-      key: "admin-logs",
-      name: "admin-logs",
-      type: "text",
-      parentKey: "cat_staff",
-      topic: "Moderation & server logs",
-      access: ["owner", "admin"],
+      topic: "AFK channel — set as server AFK in Discord settings if needed",
     },
   ],
 };
@@ -205,13 +123,10 @@ export const FRIENDS_COMMUNITY: ServerTemplate = {
     { key: "member", name: "Member", color: 0x95a5a6, hoist: true },
   ],
   channels: [
-    { key: "cat_info", name: "INFORMATION", type: "category" },
-    { key: "rules", name: "rules", type: "text", parentKey: "cat_info" },
-    { key: "announcements", name: "announcements", type: "text", parentKey: "cat_info", sendAccess: ["admin", "mod"] },
     { key: "cat_chat", name: "CHAT", type: "category" },
     { key: "general", name: "general", type: "text", parentKey: "cat_chat" },
     { key: "cat_voice", name: "VOICE", type: "category" },
-    { key: "lounge", name: "Lounge", type: "voice", parentKey: "cat_voice" },
+    { key: "afk", name: "AFK", type: "voice", parentKey: "cat_voice" },
     { key: "cat_staff", name: "STAFF", type: "category", access: ["admin", "mod"] },
     { key: "joins", name: "joins", type: "text", parentKey: "cat_staff", access: ["admin", "mod"] },
     { key: "mod-logs", name: "mod-logs", type: "text", parentKey: "cat_staff", access: ["admin", "mod"] },

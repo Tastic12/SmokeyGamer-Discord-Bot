@@ -31,42 +31,96 @@ export type ApplyPlan = {
   templateId: string;
   createRoles: { key: string; name: string }[];
   createChannels: { key: string; name: string; type: string }[];
+  /** Template slots that already exist by name — we keep/use these */
+  reuseRoles: { key: string; name: string; existingId: string }[];
+  reuseChannels: { key: string; name: string; type: string; existingId: string }[];
+  /** Existing channels not in the template — left untouched unless archive is on */
+  keepAsIsChannels: { id: string; name: string; type: string }[];
   roleMappingSuggestions: { oldRoleId: string; oldName: string; templateKey: string | null }[];
   archiveOldChannels: boolean;
 };
+
+function channelTypeLabel(type: number): string {
+  if (type === 4) return "category";
+  if (type === 2) return "voice";
+  if (type === 0 || type === 5) return "text";
+  return `other(${type})`;
+}
 
 export function buildPlan(
   template: ServerTemplate,
   snapshot: Snapshot,
   archiveOldChannels: boolean,
 ): ApplyPlan {
-  const existingRoleNames = new Set(snapshot.roles.map((r) => r.name.toLowerCase()));
-  const createRoles = template.roles
-    .filter((r) => !existingRoleNames.has(r.name.toLowerCase()))
-    .map((r) => ({ key: r.key, name: r.name }));
+  const rolesByName = new Map(
+    snapshot.roles.map((r) => [r.name.toLowerCase(), r] as const),
+  );
+  const channelsByName = new Map(
+    snapshot.channels.map((c) => [c.name.toLowerCase(), c] as const),
+  );
 
-  const existingChannelNames = new Set(snapshot.channels.map((c) => c.name.toLowerCase()));
-  const createChannels = template.channels
-    .filter((c) => !existingChannelNames.has(c.name.toLowerCase()))
-    .map((c) => ({ key: c.key, name: c.name, type: c.type }));
+  const createRoles: ApplyPlan["createRoles"] = [];
+  const reuseRoles: ApplyPlan["reuseRoles"] = [];
+  for (const r of template.roles) {
+    const existing = findRoleByAliases(r.name, rolesByName);
+    if (existing) reuseRoles.push({ key: r.key, name: r.name, existingId: existing.id });
+    else createRoles.push({ key: r.key, name: r.name });
+  }
+
+  const createChannels: ApplyPlan["createChannels"] = [];
+  const reuseChannels: ApplyPlan["reuseChannels"] = [];
+  const reusedChannelIds = new Set<string>();
+  for (const c of template.channels) {
+    const existing = findChannelByAliases(c.name, channelsByName);
+    if (existing) {
+      reusedChannelIds.add(existing.id);
+      reuseChannels.push({
+        key: c.key,
+        name: `${c.name}${existing.name.toLowerCase() !== c.name.toLowerCase() ? ` (as #${existing.name})` : ""}`,
+        type: c.type,
+        existingId: existing.id,
+      });
+    } else {
+      createChannels.push({ key: c.key, name: c.name, type: c.type });
+    }
+  }
+
+  const templateNames = new Set(
+    template.channels.flatMap((c) => channelNameAliases(c.name)),
+  );
+  const keepAsIsChannels = snapshot.channels
+    .filter((c) => !reusedChannelIds.has(c.id))
+    .filter((c) => !templateNames.has(c.name.toLowerCase()))
+    .filter((c) => !c.name.startsWith("z-archive-"))
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      type: channelTypeLabel(c.type),
+    }));
 
   const roleMappingSuggestions = snapshot.roles
     .filter((r) => r.name !== "@everyone" && !r.managed)
     .map((r) => {
       const lower = r.name.toLowerCase();
+      const has = (key: string) => template.roles.some((x) => x.key === key);
       let templateKey: string | null = null;
-      if (/^owner$|server owner/.test(lower)) templateKey = "owner";
-      else if (/(admin|owner)/.test(lower)) templateKey = "admin";
-      else if (/(mod|staff)/.test(lower)) templateKey = template.roles.some((x) => x.key === "mod")
-        ? "mod"
-        : "admin";
-      else if (/(gamer|gaming)/.test(lower)) templateKey = "gamer";
-      else if (/(friend|homie|close)/.test(lower)) templateKey = template.roles.some((x) => x.key === "friends")
-        ? "friends"
-        : "gamer";
-      else if (/(people|member|verified|newbie|new)/.test(lower)) templateKey = template.roles.some((x) => x.key === "people")
-        ? "people"
-        : "member";
+      if (/judge/.test(lower) && has("judge")) templateKey = "judge";
+      else if (/solicitor/.test(lower) && has("solicitors")) templateKey = "solicitors";
+      else if (/peasant/.test(lower) && has("peasants")) templateKey = "peasants";
+      else if (/^owner$|server owner/.test(lower) && has("owner")) templateKey = "owner";
+      else if (/(admin|owner|mod|staff|judge)/.test(lower)) {
+        if (has("judge")) templateKey = "judge";
+        else if (has("admin")) templateKey = "admin";
+        else if (has("mod")) templateKey = "mod";
+      } else if (/(friend|homie|close|gamer|gaming)/.test(lower)) {
+        if (has("solicitors")) templateKey = "solicitors";
+        else if (has("friends")) templateKey = "friends";
+        else if (has("gamer")) templateKey = "gamer";
+      } else if (/(people|member|verified|newbie|new|peasant)/.test(lower)) {
+        if (has("peasants")) templateKey = "peasants";
+        else if (has("people")) templateKey = "people";
+        else if (has("member")) templateKey = "member";
+      }
       return { oldRoleId: r.id, oldName: r.name, templateKey };
     });
 
@@ -74,6 +128,9 @@ export function buildPlan(
     templateId: template.id,
     createRoles,
     createChannels,
+    reuseRoles,
+    reuseChannels,
+    keepAsIsChannels,
     roleMappingSuggestions,
     archiveOldChannels,
   };
@@ -93,8 +150,9 @@ export async function applyTemplate(options: {
   const roles = await getGuildRoles(guildId);
   const roleIdByKey = new Map<string, string>();
 
+  const rolesByNameLive = new Map(roles.map((r) => [r.name.toLowerCase(), r] as const));
   for (const tr of template.roles) {
-    const existing = roles.find((r) => r.name.toLowerCase() === tr.name.toLowerCase());
+    const existing = findRoleByAliases(tr.name, rolesByNameLive);
     if (existing) {
       roleIdByKey.set(tr.key, existing.id);
       log.push(`role.exists:${tr.name}`);
@@ -124,12 +182,14 @@ export async function applyTemplate(options: {
   const channels = await getGuildChannels(guildId);
   const channelIdByKey = new Map<string, string>();
 
+  const channelsByNameLive = new Map(
+    channels.map((c) => [c.name.toLowerCase(), c] as const),
+  );
   for (const tc of template.channels.filter((c) => c.type === "category")) {
-    const existing = channels.find(
-      (c) => c.type === 4 && c.name.toLowerCase() === tc.name.toLowerCase(),
-    );
+    const existing = findChannelByAliases(tc.name, channelsByNameLive, 4);
     if (existing) {
       channelIdByKey.set(tc.key, existing.id);
+      log.push(`category.reuse:${tc.name}`);
       continue;
     }
     const created = await createChannel(guildId, {
@@ -144,11 +204,10 @@ export async function applyTemplate(options: {
 
   for (const tc of template.channels.filter((c) => c.type !== "category")) {
     const type = tc.type === "voice" ? 2 : 0;
-    const existing = channels.find(
-      (c) => c.type === type && c.name.toLowerCase() === tc.name.toLowerCase(),
-    );
+    const existing = findChannelByAliases(tc.name, channelsByNameLive, type);
     if (existing) {
       channelIdByKey.set(tc.key, existing.id);
+      log.push(`channel.reuse:${tc.name}`);
       continue;
     }
     const parentId = tc.parentKey ? channelIdByKey.get(tc.parentKey) : undefined;
@@ -186,12 +245,15 @@ export async function applyTemplate(options: {
   log.push(`members.mapped:${mapped}`);
 
   if (archiveOldChannels) {
-    const templateNames = new Set(template.channels.map((c) => c.name.toLowerCase()));
+    const templateNames = new Set(
+      template.channels.flatMap((c) => channelNameAliases(c.name)),
+    );
     const fresh = await getGuildChannels(guildId);
     let archived = 0;
     for (const ch of fresh) {
       if (ch.type === 4) continue;
       if (templateNames.has(ch.name.toLowerCase())) continue;
+      if (channelIdByKey && [...channelIdByKey.values()].includes(ch.id)) continue;
       if (ch.name.startsWith("z-archive-")) continue;
       await modifyChannel(
         ch.id,
@@ -204,11 +266,18 @@ export async function applyTemplate(options: {
     log.push(`channels.archived:${archived}`);
   }
 
-  // Wire bot settings to staff channels + People auto-role
+  // Wire bot settings: auto-role + staff alerts (joins/logs if present)
   const joinsId = channelIdByKey.get("joins");
-  const adminLogsId = channelIdByKey.get("admin-logs") ?? channelIdByKey.get("mod-logs");
-  const peopleRoleId = roleIdByKey.get("people") ?? roleIdByKey.get("member");
-  const adminRoleId = roleIdByKey.get("admin");
+  const staffLogId =
+    channelIdByKey.get("admin-logs") ??
+    channelIdByKey.get("mod-logs") ??
+    channelIdByKey.get("judges");
+  const autoRoleId =
+    roleIdByKey.get("peasants") ??
+    roleIdByKey.get("people") ??
+    roleIdByKey.get("member");
+  const staffRoleId =
+    roleIdByKey.get("judge") ?? roleIdByKey.get("admin") ?? roleIdByKey.get("mod");
   const ownerRoleId2 = roleIdByKey.get("owner");
 
   const guildRow = await prisma.guild.upsert({
@@ -219,14 +288,14 @@ export async function applyTemplate(options: {
   const current = GuildSettingsSchema.parse(guildRow.settings ?? {});
   const next = GuildSettingsSchema.parse({
     ...current,
-    welcomeEnabled: true,
+    welcomeEnabled: Boolean(joinsId ?? current.welcomeChannelId),
     welcomeChannelId: joinsId ?? current.welcomeChannelId,
-    autoRoleId: peopleRoleId ?? current.autoRoleId,
-    modLogChannelId: adminLogsId ?? current.modLogChannelId,
-    messageLogChannelId: adminLogsId ?? current.messageLogChannelId,
+    autoRoleId: autoRoleId ?? current.autoRoleId,
+    modLogChannelId: staffLogId ?? current.modLogChannelId,
+    messageLogChannelId: staffLogId ?? current.messageLogChannelId,
     memberLogChannelId: joinsId ?? current.memberLogChannelId,
-    raidAlertChannelId: adminLogsId ?? current.raidAlertChannelId,
-    modAlertRoleId: adminRoleId ?? current.modAlertRoleId,
+    raidAlertChannelId: staffLogId ?? current.raidAlertChannelId,
+    modAlertRoleId: staffRoleId ?? current.modAlertRoleId,
   });
   await prisma.guild.update({
     where: { id: guildId },
@@ -234,10 +303,10 @@ export async function applyTemplate(options: {
   });
   log.push("settings.wired");
 
-  if (adminRoleId) {
+  if (staffRoleId) {
     await prisma.staffRole.upsert({
-      where: { guildId_roleId: { guildId, roleId: adminRoleId } },
-      create: { guildId, roleId: adminRoleId, rank: 40 },
+      where: { guildId_roleId: { guildId, roleId: staffRoleId } },
+      create: { guildId, roleId: staffRoleId, rank: 40 },
       update: { rank: 40 },
     });
   }
@@ -325,4 +394,54 @@ async function fetchAllMembers(guildId: string): Promise<DiscordMember[]> {
 
 function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/** Names that count as the same channel/role when reusing. */
+function channelNameAliases(canonical: string): string[] {
+  const n = canonical.toLowerCase();
+  const map: Record<string, string[]> = {
+    music: ["music", "music-box", "musicbox"],
+    "music-box": ["music", "music-box", "musicbox"],
+    "mark-score": ["mark-score", "markscore", "pass-mark-score", "score"],
+    solicitors: ["solicitors", "solicitor", "solicitors-private", "solicitors-chat"],
+    judges: ["judges", "judge", "judges-only", "only-judges"],
+    afk: ["afk", "afk-channel"],
+    general: ["general", "chat"],
+  };
+  return map[n] ?? [n];
+}
+
+function roleNameAliases(canonical: string): string[] {
+  const n = canonical.toLowerCase();
+  const map: Record<string, string[]> = {
+    judge: ["judge", "judges"],
+    solicitors: ["solicitors", "solicitor"],
+    peasants: ["peasants", "peasant"],
+  };
+  return map[n] ?? [n];
+}
+
+function findChannelByAliases(
+  canonical: string,
+  byName: Map<string, DiscordChannel>,
+  type?: number,
+): DiscordChannel | undefined {
+  for (const alias of channelNameAliases(canonical)) {
+    const hit = byName.get(alias);
+    if (!hit) continue;
+    if (type !== undefined && hit.type !== type) continue;
+    return hit;
+  }
+  return undefined;
+}
+
+function findRoleByAliases(
+  canonical: string,
+  byName: Map<string, DiscordRole>,
+): DiscordRole | undefined {
+  for (const alias of roleNameAliases(canonical)) {
+    const hit = byName.get(alias);
+    if (hit) return hit;
+  }
+  return undefined;
 }
