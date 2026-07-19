@@ -49,6 +49,12 @@ export const GuildSettingsSchema = z.object({
   memberLogChannelId: z.string().nullable().default(null),
   raidAlertChannelId: z.string().nullable().default(null),
   modAlertRoleId: z.string().nullable().default(null),
+  /** Admin-only channel for join/welcome notices */
+  welcomeChannelId: z.string().nullable().default(null),
+  /** Role given automatically on join (e.g. People) */
+  autoRoleId: z.string().nullable().default(null),
+  welcomeEnabled: z.boolean().default(true),
+
   automodEnabled: z.boolean().default(true),
   antiRaidEnabled: z.boolean().default(true),
   raidJoinThreshold: z.number().int().positive().default(8),

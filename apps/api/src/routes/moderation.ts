@@ -10,6 +10,7 @@ import {
   getGuildMember,
   getGuildRoles,
   kickMember,
+  listGuildMembers,
   searchGuildMembers,
   setLockdown,
   timeoutMember,
@@ -65,6 +66,50 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
         .map((r) => ({ id: r.id, name: r.name, position: r.position }))
         .sort((a, b) => b.position - a.position),
       settings,
+    };
+  });
+
+  app.get<{
+    Params: { guildId: string };
+    Querystring: { after?: string; limit?: string };
+  }>("/:guildId/members", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+
+    const limit = Math.min(Number(req.query.limit ?? 100), 1000);
+    // Fetch pages until we have enough for a usable list (cap ~500 for UI)
+    const all: Array<{
+      id: string;
+      username: string;
+      displayName: string;
+      avatar: string | null;
+      bot: boolean;
+      roles: string[];
+    }> = [];
+    let after = req.query.after;
+    for (let i = 0; i < 5 && all.length < 500; i++) {
+      const batch = await listGuildMembers(req.params.guildId, after);
+      if (!batch.length) break;
+      for (const m of batch) {
+        if (!m.user) continue;
+        all.push({
+          id: m.user.id,
+          username: m.user.username ?? "unknown",
+          displayName: m.nick || m.user.global_name || m.user.username || "unknown",
+          avatar: m.user.avatar ?? null,
+          bot: Boolean(m.user.bot),
+          roles: m.roles,
+        });
+      }
+      after = batch[batch.length - 1]?.user?.id;
+      if (batch.length < 1000) break;
+    }
+
+    const people = all.filter((m) => !m.bot).sort((a, b) => a.displayName.localeCompare(b.displayName));
+    return {
+      members: people.slice(0, limit),
+      totalLoaded: people.length,
+      nextAfter: after ?? null,
     };
   });
 

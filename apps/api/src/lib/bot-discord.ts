@@ -43,7 +43,13 @@ export type DiscordRole = {
 };
 
 export type DiscordMember = {
-  user?: { id: string; username: string; global_name?: string | null; avatar?: string | null; bot?: boolean };
+  user?: {
+    id: string;
+    username: string;
+    global_name?: string | null;
+    avatar?: string | null;
+    bot?: boolean;
+  };
   nick?: string | null;
   roles: string[];
   joined_at?: string;

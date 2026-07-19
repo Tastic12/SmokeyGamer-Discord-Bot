@@ -17,6 +17,9 @@ type Settings = {
   memberLogChannelId: string | null;
   raidAlertChannelId: string | null;
   modAlertRoleId: string | null;
+  welcomeChannelId: string | null;
+  autoRoleId: string | null;
+  welcomeEnabled: boolean;
 };
 
 type Meta = {
@@ -171,6 +174,45 @@ export default function SettingsPage() {
           <select
             value={settings.modAlertRoleId ?? ""}
             onChange={(e) => setSettings({ ...settings, modAlertRoleId: e.target.value || null })}
+          >
+            <option value="">None</option>
+            {roleOptions.map((r) => (
+              <option key={r.id} value={r.id}>
+                @{r.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label>
+          <span>Staff-only join notices enabled</span>
+          <input
+            type="checkbox"
+            checked={settings.welcomeEnabled}
+            onChange={(e) => setSettings({ ...settings, welcomeEnabled: e.target.checked })}
+          />
+        </label>
+        <label>
+          Joins / welcome channel (staff only)
+          <select
+            value={settings.welcomeChannelId ?? ""}
+            onChange={(e) =>
+              setSettings({ ...settings, welcomeChannelId: e.target.value || null })
+            }
+          >
+            <option value="">None</option>
+            {channelOptions.map((c) => (
+              <option key={c.id} value={c.id}>
+                #{c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Auto-role for new joiners (People)
+          <select
+            value={settings.autoRoleId ?? ""}
+            onChange={(e) => setSettings({ ...settings, autoRoleId: e.target.value || null })}
           >
             <option value="">None</option>
             {roleOptions.map((r) => (

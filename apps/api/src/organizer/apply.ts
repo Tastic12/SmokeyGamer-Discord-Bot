@@ -1,8 +1,10 @@
 import { prisma, type Prisma } from "@smokey/db";
+import { defaultGuildSettings, GuildSettingsSchema } from "@smokey/shared";
 import {
   addRole,
   createChannel,
   createRole,
+  getGuild,
   getGuildChannels,
   getGuildRoles,
   listGuildMembers,
@@ -11,7 +13,7 @@ import {
   type DiscordMember,
   type DiscordRole,
 } from "../lib/bot-discord.js";
-import type { ServerTemplate } from "./templates.js";
+import type { ServerTemplate, TemplateChannel } from "./templates.js";
 
 const VIEW_CHANNEL = 1n << 10n;
 const SEND_MESSAGES = 1n << 11n;
@@ -53,11 +55,18 @@ export function buildPlan(
     .map((r) => {
       const lower = r.name.toLowerCase();
       let templateKey: string | null = null;
-      if (/(admin|owner)/.test(lower)) templateKey = "admin";
-      else if (/(mod|staff)/.test(lower)) templateKey = "mod";
-      else if (/(friend|homie|close)/.test(lower)) templateKey = "friends";
-      else if (/(vip|og)/.test(lower)) templateKey = "vip";
-      else if (/(member|gamer|verified)/.test(lower)) templateKey = "member";
+      if (/^owner$|server owner/.test(lower)) templateKey = "owner";
+      else if (/(admin|owner)/.test(lower)) templateKey = "admin";
+      else if (/(mod|staff)/.test(lower)) templateKey = template.roles.some((x) => x.key === "mod")
+        ? "mod"
+        : "admin";
+      else if (/(gamer|gaming)/.test(lower)) templateKey = "gamer";
+      else if (/(friend|homie|close)/.test(lower)) templateKey = template.roles.some((x) => x.key === "friends")
+        ? "friends"
+        : "gamer";
+      else if (/(people|member|verified|newbie|new)/.test(lower)) templateKey = template.roles.some((x) => x.key === "people")
+        ? "people"
+        : "member";
       return { oldRoleId: r.id, oldName: r.name, templateKey };
     });
 
@@ -79,6 +88,7 @@ export async function applyTemplate(options: {
 }) {
   const { guildId, template, archiveOldChannels, roleMapping, actorId } = options;
   const log: string[] = [];
+  const guildInfo = await getGuild(guildId);
 
   const roles = await getGuildRoles(guildId);
   const roleIdByKey = new Map<string, string>();
@@ -102,6 +112,15 @@ export async function applyTemplate(options: {
     await sleep(350);
   }
 
+  // Give Owner role to Discord server owner (display + hierarchy)
+  const ownerRoleId = roleIdByKey.get("owner");
+  if (ownerRoleId && guildInfo.owner_id) {
+    await addRole(guildId, guildInfo.owner_id, ownerRoleId, "Server organizer: Owner role").catch(
+      () => null,
+    );
+    log.push(`owner.roleAssigned:${guildInfo.owner_id}`);
+  }
+
   const channels = await getGuildChannels(guildId);
   const channelIdByKey = new Map<string, string>();
 
@@ -116,7 +135,7 @@ export async function applyTemplate(options: {
     const created = await createChannel(guildId, {
       name: tc.name,
       type: 4,
-      permission_overwrites: overwritesFor(tc.access, roleIdByKey, guildId, "category"),
+      permission_overwrites: buildOverwrites(tc, roleIdByKey, guildId),
     });
     channelIdByKey.set(tc.key, created.id);
     log.push(`category.created:${tc.name}`);
@@ -138,7 +157,7 @@ export async function applyTemplate(options: {
       type,
       parent_id: parentId,
       topic: tc.topic,
-      permission_overwrites: overwritesFor(tc.access, roleIdByKey, guildId, tc.type),
+      permission_overwrites: buildOverwrites(tc, roleIdByKey, guildId),
     });
     channelIdByKey.set(tc.key, created.id);
     log.push(`channel.created:${tc.name}`);
@@ -177,7 +196,7 @@ export async function applyTemplate(options: {
       await modifyChannel(
         ch.id,
         { name: `z-archive-${ch.name}`.slice(0, 100) },
-        "Server organizer archive",
+        "Server organizer archive — history kept, reopen anytime",
       ).catch(() => null);
       archived += 1;
       await sleep(300);
@@ -185,43 +204,48 @@ export async function applyTemplate(options: {
     log.push(`channels.archived:${archived}`);
   }
 
-  const modLogsId = channelIdByKey.get("mod-logs");
-  if (modLogsId) {
-    const guild = await prisma.guild.upsert({
-      where: { id: guildId },
-      create: { id: guildId, settings: {} },
-      update: {},
-    });
-    const settings = (guild.settings as Record<string, unknown>) ?? {};
-    await prisma.guild.update({
-      where: { id: guildId },
-      data: {
-        settings: {
-          ...settings,
-          modLogChannelId: modLogsId,
-          messageLogChannelId: modLogsId,
-          memberLogChannelId: modLogsId,
-          raidAlertChannelId: modLogsId,
-        } as Prisma.InputJsonValue,
-      },
-    });
-    log.push("settings.modLogsWired");
-  }
+  // Wire bot settings to staff channels + People auto-role
+  const joinsId = channelIdByKey.get("joins");
+  const adminLogsId = channelIdByKey.get("admin-logs") ?? channelIdByKey.get("mod-logs");
+  const peopleRoleId = roleIdByKey.get("people") ?? roleIdByKey.get("member");
+  const adminRoleId = roleIdByKey.get("admin");
+  const ownerRoleId2 = roleIdByKey.get("owner");
 
-  const modRole = roleIdByKey.get("mod");
-  const adminRole = roleIdByKey.get("admin");
-  if (modRole) {
+  const guildRow = await prisma.guild.upsert({
+    where: { id: guildId },
+    create: { id: guildId, settings: defaultGuildSettings() as Prisma.InputJsonValue },
+    update: {},
+  });
+  const current = GuildSettingsSchema.parse(guildRow.settings ?? {});
+  const next = GuildSettingsSchema.parse({
+    ...current,
+    welcomeEnabled: true,
+    welcomeChannelId: joinsId ?? current.welcomeChannelId,
+    autoRoleId: peopleRoleId ?? current.autoRoleId,
+    modLogChannelId: adminLogsId ?? current.modLogChannelId,
+    messageLogChannelId: adminLogsId ?? current.messageLogChannelId,
+    memberLogChannelId: joinsId ?? current.memberLogChannelId,
+    raidAlertChannelId: adminLogsId ?? current.raidAlertChannelId,
+    modAlertRoleId: adminRoleId ?? current.modAlertRoleId,
+  });
+  await prisma.guild.update({
+    where: { id: guildId },
+    data: { settings: next as Prisma.InputJsonValue },
+  });
+  log.push("settings.wired");
+
+  if (adminRoleId) {
     await prisma.staffRole.upsert({
-      where: { guildId_roleId: { guildId, roleId: modRole } },
-      create: { guildId, roleId: modRole, rank: 20 },
-      update: { rank: 20 },
+      where: { guildId_roleId: { guildId, roleId: adminRoleId } },
+      create: { guildId, roleId: adminRoleId, rank: 40 },
+      update: { rank: 40 },
     });
   }
-  if (adminRole) {
+  if (ownerRoleId2) {
     await prisma.staffRole.upsert({
-      where: { guildId_roleId: { guildId, roleId: adminRole } },
-      create: { guildId, roleId: adminRole, rank: 40 },
-      update: { rank: 40 },
+      where: { guildId_roleId: { guildId, roleId: ownerRoleId2 } },
+      create: { guildId, roleId: ownerRoleId2, rank: 50 },
+      update: { rank: 50 },
     });
   }
 
@@ -237,24 +261,52 @@ export async function applyTemplate(options: {
   return { ok: true, log, roleIdByKey: Object.fromEntries(roleIdByKey) };
 }
 
-function overwritesFor(
-  access: string[] | undefined,
+function buildOverwrites(
+  tc: TemplateChannel,
   roleIdByKey: Map<string, string>,
   everyoneId: string,
-  kind: string,
 ) {
-  if (!access?.length) return [];
-  const allowBits =
-    kind === "voice" ? VIEW_CHANNEL | CONNECT | SPEAK : VIEW_CHANNEL | SEND_MESSAGES;
-  const overwrites: Array<{ id: string; type: number; allow: string; deny: string }> = [
-    { id: everyoneId, type: 0, allow: "0", deny: VIEW_CHANNEL.toString() },
-  ];
-  for (const key of access) {
-    const id = roleIdByKey.get(key);
-    if (!id) continue;
-    overwrites.push({ id, type: 0, allow: allowBits.toString(), deny: "0" });
+  const isVoice = tc.type === "voice";
+  const viewAllow = isVoice ? VIEW_CHANNEL | CONNECT | SPEAK : VIEW_CHANNEL | SEND_MESSAGES;
+  const viewOnly = VIEW_CHANNEL;
+
+  // Restricted access list (staff / gamers / etc.)
+  if (tc.access?.length) {
+    const overwrites: Array<{ id: string; type: number; allow: string; deny: string }> = [
+      { id: everyoneId, type: 0, allow: "0", deny: VIEW_CHANNEL.toString() },
+    ];
+    for (const key of tc.access) {
+      const id = roleIdByKey.get(key);
+      if (!id) continue;
+      overwrites.push({ id, type: 0, allow: viewAllow.toString(), deny: "0" });
+    }
+    return overwrites;
   }
-  return overwrites;
+
+  // Everyone can view; only listed roles can send (announcements)
+  if (tc.sendAccess?.length && !isVoice) {
+    const overwrites: Array<{ id: string; type: number; allow: string; deny: string }> = [
+      {
+        id: everyoneId,
+        type: 0,
+        allow: viewOnly.toString(),
+        deny: SEND_MESSAGES.toString(),
+      },
+    ];
+    for (const key of tc.sendAccess) {
+      const id = roleIdByKey.get(key);
+      if (!id) continue;
+      overwrites.push({
+        id,
+        type: 0,
+        allow: (VIEW_CHANNEL | SEND_MESSAGES).toString(),
+        deny: "0",
+      });
+    }
+    return overwrites;
+  }
+
+  return [];
 }
 
 async function fetchAllMembers(guildId: string): Promise<DiscordMember[]> {

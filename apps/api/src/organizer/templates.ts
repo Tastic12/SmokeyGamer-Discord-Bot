@@ -13,8 +13,10 @@ export type TemplateChannel = {
   type: "category" | "text" | "voice";
   parentKey?: string;
   topic?: string;
-  /** role keys that can view/send; empty = @everyone */
+  /** role keys that can view; empty = @everyone */
   access?: string[];
+  /** if set, @everyone can view but only these roles can send (announcements-style) */
+  sendAccess?: string[];
 };
 
 export type ServerTemplate = {
@@ -25,38 +27,46 @@ export type ServerTemplate = {
   channels: TemplateChannel[];
 };
 
-/** Friendly community layout for friend groups */
-export const FRIENDS_COMMUNITY: ServerTemplate = {
-  id: "friends-community",
-  name: "Friends Community",
+/**
+ * Default layout for Smokey's friends gaming community.
+ * Owner = Discord server owner (+ optional Owner role for display).
+ * Admins = staff. Gamers = trusted community. People = new joiners (basics only).
+ */
+export const SMOKEY_FRIENDS_GAMING: ServerTemplate = {
+  id: "smokey-friends-gaming",
+  name: "Smokey Friends Gaming",
   description:
-    "Clean layout for a friends server: info, general chat, voice, memes, and clear staff roles.",
+    "Owner → Admins → Gamers → People. Admin-only joins/logs, music-box, clips, game-updates. Old channels can be archived, not deleted.",
   roles: [
+    {
+      key: "owner",
+      name: "Owner",
+      color: 0xf1c40f,
+      hoist: true,
+      // Nearly full power; true ownership stays with Discord server owner
+      permissions: "8",
+    },
     {
       key: "admin",
       name: "Admin",
       color: 0xe74c3c,
       hoist: true,
-      permissions: "8", // Administrator
-    },
-    {
-      key: "mod",
-      name: "Moderator",
-      color: 0x3498db,
-      hoist: true,
+      // Strong mod powers without forcing Administrator bit — owner can upgrade in Discord
       permissions: "1099780068534",
     },
     {
-      key: "friends",
-      name: "Friends",
-      color: 0x9b59b6,
+      key: "gamer",
+      name: "Gamer",
+      color: 0x2ecc71,
       hoist: true,
+      permissions: "0",
     },
     {
-      key: "member",
-      name: "Member",
+      key: "people",
+      name: "People",
       color: 0x95a5a6,
       hoist: true,
+      permissions: "0",
     },
   ],
   channels: [
@@ -66,90 +76,149 @@ export const FRIENDS_COMMUNITY: ServerTemplate = {
       name: "rules",
       type: "text",
       parentKey: "cat_info",
-      topic: "Server rules and expectations",
+      topic: "Server rules — please read",
     },
     {
       key: "announcements",
       name: "announcements",
       type: "text",
       parentKey: "cat_info",
-      topic: "Important updates",
+      topic: "Official updates",
+      sendAccess: ["owner", "admin"],
     },
-    { key: "cat_chat", name: "CHAT", type: "category" },
+
+    { key: "cat_community", name: "COMMUNITY", type: "category", access: ["owner", "admin", "gamer"] },
     {
       key: "general",
       name: "general",
       type: "text",
-      parentKey: "cat_chat",
-      topic: "Main hangout",
+      parentKey: "cat_community",
+      topic: "Main chat",
+      access: ["owner", "admin", "gamer"],
     },
     {
-      key: "memes",
-      name: "memes",
+      key: "music-box",
+      name: "music-box",
       type: "text",
-      parentKey: "cat_chat",
+      parentKey: "cat_community",
+      topic: "Music bot commands only — keep other chats clean",
+      access: ["owner", "admin", "gamer"],
     },
     {
-      key: "gaming",
-      name: "gaming",
+      key: "clips",
+      name: "clips",
       type: "text",
-      parentKey: "cat_chat",
+      parentKey: "cat_community",
+      topic: "Upload clips / Twitch highlights / MP4s",
+      access: ["owner", "admin", "gamer"],
     },
+    {
+      key: "game-updates",
+      name: "game-updates",
+      type: "text",
+      parentKey: "cat_community",
+      topic: "Game patches & Steam updates",
+      access: ["owner", "admin", "gamer"],
+    },
+
+    {
+      key: "cat_newcomers",
+      name: "NEWCOMERS",
+      type: "category",
+      access: ["owner", "admin", "people", "gamer"],
+    },
+    {
+      key: "introduce",
+      name: "introduce-yourself",
+      type: "text",
+      parentKey: "cat_newcomers",
+      topic: "New people can say hi here",
+      access: ["owner", "admin", "people", "gamer"],
+    },
+
     { key: "cat_voice", name: "VOICE", type: "category" },
-    { key: "lounge", name: "Lounge", type: "voice", parentKey: "cat_voice" },
-    { key: "gaming_vc", name: "Gaming", type: "voice", parentKey: "cat_voice" },
-    { key: "cat_staff", name: "STAFF", type: "category", access: ["admin", "mod"] },
     {
-      key: "mod-chat",
-      name: "mod-chat",
-      type: "text",
-      parentKey: "cat_staff",
-      access: ["admin", "mod"],
+      key: "waiting",
+      name: "Waiting Room",
+      type: "voice",
+      parentKey: "cat_voice",
+      access: ["owner", "admin", "people", "gamer"],
     },
     {
-      key: "mod-logs",
-      name: "mod-logs",
+      key: "lounge",
+      name: "Lounge",
+      type: "voice",
+      parentKey: "cat_voice",
+      access: ["owner", "admin", "gamer"],
+    },
+    {
+      key: "gaming_vc",
+      name: "Gaming",
+      type: "voice",
+      parentKey: "cat_voice",
+      access: ["owner", "admin", "gamer"],
+    },
+    {
+      key: "admin_vc",
+      name: "Admin Lounge",
+      type: "voice",
+      parentKey: "cat_voice",
+      access: ["owner", "admin"],
+    },
+
+    { key: "cat_staff", name: "STAFF", type: "category", access: ["owner", "admin"] },
+    {
+      key: "joins",
+      name: "joins",
       type: "text",
       parentKey: "cat_staff",
-      access: ["admin", "mod"],
+      topic: "Welcome / join notices (staff only — not in public chat)",
+      access: ["owner", "admin"],
+    },
+    {
+      key: "admin-chat",
+      name: "admin-chat",
+      type: "text",
+      parentKey: "cat_staff",
+      topic: "Private staff discussion",
+      access: ["owner", "admin"],
+    },
+    {
+      key: "admin-logs",
+      name: "admin-logs",
+      type: "text",
+      parentKey: "cat_staff",
+      topic: "Moderation & server logs",
+      access: ["owner", "admin"],
     },
   ],
 };
 
-export const GAMING_HUB: ServerTemplate = {
-  id: "gaming-hub",
-  name: "Gaming Hub",
-  description: "Gaming-focused layout with LFG, clips, and multiple voice rooms.",
+export const FRIENDS_COMMUNITY: ServerTemplate = {
+  id: "friends-community",
+  name: "Friends Community (simple)",
+  description: "Simpler friends layout if you do not need the full gaming setup.",
   roles: [
     { key: "admin", name: "Admin", color: 0xe74c3c, hoist: true, permissions: "8" },
     { key: "mod", name: "Moderator", color: 0x3498db, hoist: true, permissions: "1099780068534" },
-    { key: "vip", name: "VIP", color: 0xf1c40f, hoist: true },
-    { key: "member", name: "Gamer", color: 0x2ecc71, hoist: true },
+    { key: "friends", name: "Friends", color: 0x9b59b6, hoist: true },
+    { key: "member", name: "Member", color: 0x95a5a6, hoist: true },
   ],
   channels: [
-    { key: "cat_info", name: "INFO", type: "category" },
+    { key: "cat_info", name: "INFORMATION", type: "category" },
     { key: "rules", name: "rules", type: "text", parentKey: "cat_info" },
-    { key: "announcements", name: "announcements", type: "text", parentKey: "cat_info" },
-    { key: "cat_chat", name: "COMMUNITY", type: "category" },
+    { key: "announcements", name: "announcements", type: "text", parentKey: "cat_info", sendAccess: ["admin", "mod"] },
+    { key: "cat_chat", name: "CHAT", type: "category" },
     { key: "general", name: "general", type: "text", parentKey: "cat_chat" },
-    { key: "lfg", name: "looking-for-group", type: "text", parentKey: "cat_chat" },
-    { key: "clips", name: "clips", type: "text", parentKey: "cat_chat" },
     { key: "cat_voice", name: "VOICE", type: "category" },
-    { key: "lobby", name: "Lobby", type: "voice", parentKey: "cat_voice" },
-    { key: "squad1", name: "Squad 1", type: "voice", parentKey: "cat_voice" },
-    { key: "squad2", name: "Squad 2", type: "voice", parentKey: "cat_voice" },
+    { key: "lounge", name: "Lounge", type: "voice", parentKey: "cat_voice" },
     { key: "cat_staff", name: "STAFF", type: "category", access: ["admin", "mod"] },
-    {
-      key: "mod-chat",
-      name: "mod-chat",
-      type: "text",
-      parentKey: "cat_staff",
-      access: ["admin", "mod"],
-    },
+    { key: "joins", name: "joins", type: "text", parentKey: "cat_staff", access: ["admin", "mod"] },
+    { key: "mod-logs", name: "mod-logs", type: "text", parentKey: "cat_staff", access: ["admin", "mod"] },
   ],
 };
 
-export const TEMPLATES: ServerTemplate[] = [FRIENDS_COMMUNITY, GAMING_HUB];
+export const TEMPLATES: ServerTemplate[] = [SMOKEY_FRIENDS_GAMING, FRIENDS_COMMUNITY];
 
 export function getTemplate(id: string): ServerTemplate | undefined {
   return TEMPLATES.find((t) => t.id === id);

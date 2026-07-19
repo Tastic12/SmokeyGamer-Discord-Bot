@@ -35,7 +35,7 @@ export default function OrganizePage() {
   const params = useParams<{ guildId: string }>();
   const [step, setStep] = useState(1);
   const [templates, setTemplates] = useState<Template[]>([]);
-  const [templateId, setTemplateId] = useState("friends-community");
+  const [templateId, setTemplateId] = useState("smokey-friends-gaming");
   const [snapshot, setSnapshot] = useState<SnapshotResponse | null>(null);
   const [archive, setArchive] = useState(true);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -120,11 +120,13 @@ export default function OrganizePage() {
 
   const templateKeys = Array.from(
     new Set([
+      "owner",
       "admin",
+      "gamer",
+      "people",
       "mod",
       "friends",
       "member",
-      "vip",
       ...(plan?.createRoles.map((r) => r.key) ?? []),
     ]),
   );
@@ -183,7 +185,8 @@ export default function OrganizePage() {
               checked={archive}
               onChange={(e) => setArchive(e.target.checked)}
             />{" "}
-            Archive old channels (rename with <code>z-archive-</code> prefix — safer than deleting)
+            Archive old channels (rename with <code>z-archive-</code> — keeps years of history; you can
+            reopen anytime. Nothing is deleted.)
           </label>
           <div className="row" style={{ marginTop: "1rem" }}>
             <button className="btn" type="button" onClick={preview} disabled={!snapshot}>
