@@ -22,23 +22,27 @@ type Settings = {
   welcomeEnabled: boolean;
 };
 
-type Meta = {
-  channels: Array<{ id: string; name: string }>;
-  roles: Array<{ id: string; name: string }>;
-};
+type ChannelOpt = { id: string; name: string };
+type RoleOpt = { id: string; name: string };
 
 function ChannelSelect({
   value,
   onChange,
   channels,
+  disabled,
 }: {
   value: string | null;
   onChange: (id: string | null) => void;
-  channels: Array<{ id: string; name: string }>;
+  channels: ChannelOpt[];
+  disabled?: boolean;
 }) {
   return (
-    <select value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
-      <option value="">None</option>
+    <select
+      value={value ?? ""}
+      disabled={disabled || !channels.length}
+      onChange={(e) => onChange(e.target.value || null)}
+    >
+      <option value="">{channels.length ? "None" : "No channels loaded"}</option>
       {channels.map((c) => (
         <option key={c.id} value={c.id}>
           #{c.name}
@@ -48,32 +52,93 @@ function ChannelSelect({
   );
 }
 
+function settingsOnly(data: Settings & Record<string, unknown>): Settings {
+  return {
+    automodEnabled: Boolean(data.automodEnabled),
+    antiRaidEnabled: Boolean(data.antiRaidEnabled),
+    blockInvites: Boolean(data.blockInvites),
+    blockScams: Boolean(data.blockScams),
+    raidJoinThreshold: Number(data.raidJoinThreshold ?? 8),
+    raidJoinWindowSeconds: Number(data.raidJoinWindowSeconds ?? 10),
+    raidSlowmodeSeconds: Number(data.raidSlowmodeSeconds ?? 10),
+    modLogChannelId: (data.modLogChannelId as string | null) ?? null,
+    messageLogChannelId: (data.messageLogChannelId as string | null) ?? null,
+    memberLogChannelId: (data.memberLogChannelId as string | null) ?? null,
+    raidAlertChannelId: (data.raidAlertChannelId as string | null) ?? null,
+    modAlertRoleId: (data.modAlertRoleId as string | null) ?? null,
+    welcomeChannelId: (data.welcomeChannelId as string | null) ?? null,
+    autoRoleId: (data.autoRoleId as string | null) ?? null,
+    welcomeEnabled: Boolean(data.welcomeEnabled),
+  };
+}
+
 export default function SettingsPage() {
   const params = useParams<{ guildId: string }>();
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [meta, setMeta] = useState<Meta | null>(null);
+  const [channels, setChannels] = useState<ChannelOpt[]>([]);
+  const [roles, setRoles] = useState<RoleOpt[]>([]);
   const [status, setStatus] = useState<string | null>(null);
+  const [metaError, setMetaError] = useState<string | null>(null);
+
+  async function load() {
+    setStatus("Loading…");
+    setMetaError(null);
+    try {
+      const res = await fetch(`${API_URL}/guilds/${params.guildId}/settings`, {
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatus(data.error || data.message || "Failed to load settings");
+        return;
+      }
+      setSettings(settingsOnly(data));
+      const ch = (data.channels as ChannelOpt[] | undefined) ?? [];
+      const rl = (data.roles as RoleOpt[] | undefined) ?? [];
+      setChannels(ch);
+      setRoles(rl);
+      if (data.metaError) {
+        setMetaError(String(data.metaError));
+        setStatus("Settings loaded, but Discord channel list failed");
+      } else if (!ch.length) {
+        setMetaError(
+          "No text channels came back from Discord. Is the bot still in this server with permission to view channels?",
+        );
+        setStatus("Loaded — channel list empty");
+      } else {
+        setStatus(null);
+      }
+
+      // Fallback: /meta if settings payload had no channels
+      if (!ch.length) {
+        const metaRes = await fetch(`${API_URL}/guilds/${params.guildId}/meta`, {
+          credentials: "include",
+        });
+        const meta = await metaRes.json().catch(() => ({}));
+        if (metaRes.ok && Array.isArray(meta.channels) && meta.channels.length) {
+          setChannels(meta.channels);
+          if (Array.isArray(meta.roles) && meta.roles.length) {
+            setRoles(meta.roles.map((r: RoleOpt) => ({ id: r.id, name: r.name })));
+          }
+          setMetaError(null);
+          setStatus(null);
+        } else if (meta.discordError) {
+          setMetaError(String(meta.discordError));
+        }
+      }
+    } catch {
+      setStatus("Failed to load settings");
+    }
+  }
 
   useEffect(() => {
-    Promise.all([
-      fetch(`${API_URL}/guilds/${params.guildId}/settings`, { credentials: "include" }).then((r) =>
-        r.json(),
-      ),
-      fetch(`${API_URL}/guilds/${params.guildId}/meta`, { credentials: "include" }).then((r) =>
-        r.json(),
-      ),
-    ])
-      .then(([s, m]) => {
-        setSettings(s);
-        setMeta(m);
-      })
-      .catch(() => setStatus("Failed to load settings"));
+    void load();
   }, [params.guildId]);
 
   const channelName = useMemo(() => {
-    const map = new Map((meta?.channels ?? []).map((c) => [c.id, c.name]));
+    const map = new Map(channels.map((c) => [c.id, c.name]));
     return (id: string | null) => (id ? map.get(id) ?? id : "None");
-  }, [meta]);
+  }, [channels]);
 
   const welcomeLogsMixed =
     settings?.welcomeChannelId &&
@@ -81,27 +146,13 @@ export default function SettingsPage() {
     settings.welcomeChannelId === settings.memberLogChannelId;
 
   const suggestedLogsId = useMemo(() => {
-    const channels = meta?.channels ?? [];
     return (
       channels.find((c) => c.name === "server-logs")?.id ??
       channels.find((c) => c.name === "owner-chat")?.id ??
       channels.find((c) => /log/i.test(c.name))?.id ??
       null
     );
-  }, [meta]);
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    if (!settings) return;
-    setStatus("Saving…");
-    const res = await fetch(`${API_URL}/guilds/${params.guildId}/settings`, {
-      method: "PATCH",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(settings),
-    });
-    setStatus(res.ok ? "Saved" : "Save failed");
-  }
+  }, [channels]);
 
   async function saveSettings(next: Settings, okMessage: string) {
     setSettings(next);
@@ -113,6 +164,12 @@ export default function SettingsPage() {
       body: JSON.stringify(next),
     });
     setStatus(res.ok ? okMessage : "Save failed");
+  }
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!settings) return;
+    await saveSettings(settings, "Saved");
   }
 
   async function fixWelcomeLogsMix() {
@@ -137,7 +194,6 @@ export default function SettingsPage() {
     );
   }
 
-  /** Point every log type at one channel (e.g. #server-logs). Welcome stays separate. */
   async function useOneChannelForAllLogs(channelId: string | null) {
     if (!settings || !channelId) return;
     const next = {
@@ -155,20 +211,29 @@ export default function SettingsPage() {
 
   if (!settings) return <p className="muted">{status ?? "Loading…"}</p>;
 
-  const channelOptions = meta?.channels ?? [];
-  const roleOptions = meta?.roles ?? [];
-
   return (
     <div style={{ display: "grid", gap: "1rem" }}>
+      {(metaError || !channels.length) && (
+        <section className="panel">
+          <h3>Channel list problem</h3>
+          <p className="muted">
+            {metaError ||
+              "Dropdowns only show “None” when the API can’t read your Discord channels."}
+          </p>
+          <button className="btn" type="button" onClick={() => void load()}>
+            Retry loading channels
+          </button>
+        </section>
+      )}
+
       {welcomeLogsMixed && (
         <section className="panel" style={{ borderColor: "var(--danger, #c0392b)" }}>
           <h3>Role updates are going to welcome</h3>
           <p>
-            Right now <strong>member logs</strong> (role changes, nicknames) and{" "}
-            <strong>welcome</strong> point at the same channel (#{channelName(settings.welcomeChannelId)}
-            ). That&apos;s why you see &quot;Roles updated&quot; in welcome.
+            Member logs and welcome point at the same channel (
+            #{channelName(settings.welcomeChannelId)}).
           </p>
-          <button className="btn" type="button" onClick={fixWelcomeLogsMix}>
+          <button className="btn" type="button" onClick={() => void fixWelcomeLogsMix()}>
             {suggestedLogsId
               ? `Move role logs to #${channelName(suggestedLogsId)}`
               : "Clear role logs from welcome"}
@@ -179,8 +244,9 @@ export default function SettingsPage() {
       <section className="panel">
         <h2>Server settings</h2>
         <p className="muted">
-          Welcome is only for join messages. Role updates and other noise belong in a separate logs
-          channel (usually #server-logs or #owner-chat).
+          {channels.length
+            ? `${channels.length} text channels loaded — pick from the lists below.`
+            : "Channels not loaded yet — use Retry above."}
         </p>
         <form className="stack" onSubmit={save}>
           <h3>Welcome (joins only)</h3>
@@ -200,20 +266,18 @@ export default function SettingsPage() {
             <ChannelSelect
               value={settings.welcomeChannelId}
               onChange={(id) => setSettings({ ...settings, welcomeChannelId: id })}
-              channels={channelOptions}
+              channels={channels}
             />
           </label>
           <label>
             Auto-role for new joiners
-            <span className="muted" style={{ display: "block", fontWeight: 400 }}>
-              Optional. Leave as None if you don&apos;t want an automatic role.
-            </span>
             <select
               value={settings.autoRoleId ?? ""}
               onChange={(e) => setSettings({ ...settings, autoRoleId: e.target.value || null })}
+              disabled={!roles.length}
             >
-              <option value="">None</option>
-              {roleOptions.map((r) => (
+              <option value="">{roles.length ? "None" : "No roles loaded"}</option>
+              {roles.map((r) => (
                 <option key={r.id} value={r.id}>
                   @{r.name}
                 </option>
@@ -223,9 +287,8 @@ export default function SettingsPage() {
 
           <h3 style={{ marginTop: "1rem" }}>Server logs</h3>
           <p className="muted">
-            To put <strong>everything</strong> in #server-logs under Owner: pick that channel below
-            and click the button. That covers joins/leaves, role & permission changes, channels
-            created/deleted, mod actions, and message edits/deletes.
+            Put everything in #server-logs: pick it below and click the button (joins/leaves, roles,
+            channels, mod actions, message edits).
           </p>
           <label>
             Send all server logs to this channel
@@ -240,7 +303,7 @@ export default function SettingsPage() {
               onChange={(id) => {
                 if (id) void useOneChannelForAllLogs(id);
               }}
-              channels={channelOptions}
+              channels={channels}
             />
           </label>
           <div className="row" style={{ marginBottom: "1rem" }}>
@@ -252,7 +315,7 @@ export default function SettingsPage() {
             >
               {suggestedLogsId
                 ? `Use #${channelName(suggestedLogsId)} for all logs`
-                : "Create #server-logs first"}
+                : "Load channels to enable this"}
             </button>
           </div>
 
@@ -261,27 +324,27 @@ export default function SettingsPage() {
               Advanced: separate log channels
             </summary>
             <label>
-              Member log (joins, leaves, roles, nicknames, role permission changes)
+              Member log
               <ChannelSelect
                 value={settings.memberLogChannelId}
                 onChange={(id) => setSettings({ ...settings, memberLogChannelId: id })}
-                channels={channelOptions}
+                channels={channels}
               />
             </label>
             <label>
-              Mod log (warns, kicks, bans, channel create/delete)
+              Mod log
               <ChannelSelect
                 value={settings.modLogChannelId}
                 onChange={(id) => setSettings({ ...settings, modLogChannelId: id })}
-                channels={channelOptions}
+                channels={channels}
               />
             </label>
             <label>
-              Message log (deleted / edited messages)
+              Message log
               <ChannelSelect
                 value={settings.messageLogChannelId}
                 onChange={(id) => setSettings({ ...settings, messageLogChannelId: id })}
-                channels={channelOptions}
+                channels={channels}
               />
             </label>
             <label>
@@ -289,18 +352,20 @@ export default function SettingsPage() {
               <ChannelSelect
                 value={settings.raidAlertChannelId}
                 onChange={(id) => setSettings({ ...settings, raidAlertChannelId: id })}
-                channels={channelOptions}
+                channels={channels}
               />
             </label>
           </details>
+
           <label>
-            Raid alert role (who gets pinged)
+            Raid alert role
             <select
               value={settings.modAlertRoleId ?? ""}
               onChange={(e) => setSettings({ ...settings, modAlertRoleId: e.target.value || null })}
+              disabled={!roles.length}
             >
-              <option value="">None</option>
-              {roleOptions.map((r) => (
+              <option value="">{roles.length ? "None" : "No roles loaded"}</option>
+              {roles.map((r) => (
                 <option key={r.id} value={r.id}>
                   @{r.name}
                 </option>

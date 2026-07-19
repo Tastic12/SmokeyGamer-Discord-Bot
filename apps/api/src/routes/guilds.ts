@@ -6,7 +6,7 @@ import {
   StaffRank,
 } from "@smokey/shared";
 import { fetchUserGuilds, hasManageGuild } from "../lib/discord.js";
-import { botGuilds } from "../lib/bot-discord.js";
+import { botGuilds, getGuildChannels, getGuildRoles } from "../lib/bot-discord.js";
 import { requireSession } from "../lib/session.js";
 import { broadcast } from "../ws.js";
 
@@ -56,7 +56,30 @@ export const guildRoutes: FastifyPluginAsync = async (app) => {
       },
       update: {},
     });
-    return GuildSettingsSchema.parse(guild.settings ?? {});
+    const settings = GuildSettingsSchema.parse(guild.settings ?? {});
+
+    // Include channel/role lists here so Settings dropdowns work even if /meta fails
+    let channels: Array<{ id: string; name: string; type: number }> = [];
+    let roles: Array<{ id: string; name: string }> = [];
+    let metaError: string | null = null;
+    try {
+      const [ch, rl] = await Promise.all([
+        getGuildChannels(req.params.guildId),
+        getGuildRoles(req.params.guildId),
+      ]);
+      channels = ch
+        .filter((c) => [0, 5].includes(c.type))
+        .map((c) => ({ id: c.id, name: c.name, type: c.type }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      roles = rl
+        .filter((r) => r.name !== "@everyone" && !r.managed)
+        .map((r) => ({ id: r.id, name: r.name }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    } catch (err) {
+      metaError = err instanceof Error ? err.message : "Could not load channels from Discord";
+    }
+
+    return { ...settings, channels, roles, metaError };
   });
 
   app.patch<{ Params: { guildId: string }; Body: Record<string, unknown> }>(

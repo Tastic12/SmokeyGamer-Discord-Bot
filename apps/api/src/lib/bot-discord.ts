@@ -64,6 +64,90 @@ export async function getGuildChannels(guildId: string): Promise<DiscordChannel[
   return botFetch(`/guilds/${guildId}/channels`);
 }
 
+export type DiscordMessage = {
+  id: string;
+  channel_id: string;
+  author: { id: string; username?: string; bot?: boolean };
+  content?: string;
+  timestamp: string;
+};
+
+export async function getChannelMessages(
+  channelId: string,
+  options?: { limit?: number; before?: string },
+): Promise<DiscordMessage[]> {
+  const qs = new URLSearchParams({
+    limit: String(Math.min(options?.limit ?? 100, 100)),
+  });
+  if (options?.before) qs.set("before", options.before);
+  return botFetch(`/channels/${channelId}/messages?${qs}`);
+}
+
+export async function bulkDeleteMessages(
+  channelId: string,
+  messageIds: string[],
+  reason: string,
+): Promise<void> {
+  if (messageIds.length === 0) return;
+  if (messageIds.length === 1) {
+    await botFetch(`/channels/${channelId}/messages/${messageIds[0]}`, {
+      method: "DELETE",
+      headers: { "X-Audit-Log-Reason": reason.slice(0, 512) },
+    });
+    return;
+  }
+  // Discord bulk-delete: 2–100 messages, all younger than 14 days
+  for (let i = 0; i < messageIds.length; i += 100) {
+    const chunk = messageIds.slice(i, i + 100);
+    if (chunk.length === 1) {
+      await botFetch(`/channels/${channelId}/messages/${chunk[0]}`, {
+        method: "DELETE",
+        headers: { "X-Audit-Log-Reason": reason.slice(0, 512) },
+      });
+    } else {
+      await botFetch(`/channels/${channelId}/messages/bulk-delete`, {
+        method: "POST",
+        body: JSON.stringify({ messages: chunk }),
+        headers: { "X-Audit-Log-Reason": reason.slice(0, 512) },
+      });
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+}
+
+/** Collect message IDs from users within a time window (newest first). */
+export async function collectUserMessagesInWindow(options: {
+  channelId: string;
+  userIds: Set<string>;
+  sinceMs: number;
+  maxScan?: number;
+}): Promise<string[]> {
+  const { channelId, userIds, sinceMs } = options;
+  const maxScan = options.maxScan ?? 500;
+  const ids: string[] = [];
+  let before: string | undefined;
+  let scanned = 0;
+
+  while (scanned < maxScan) {
+    const batch = await getChannelMessages(channelId, { limit: 100, before });
+    if (!batch.length) break;
+    scanned += batch.length;
+    let hitOlder = false;
+    for (const msg of batch) {
+      const ts = Date.parse(msg.timestamp);
+      if (ts < sinceMs) {
+        hitOlder = true;
+        break;
+      }
+      if (userIds.has(msg.author.id)) ids.push(msg.id);
+    }
+    before = batch[batch.length - 1]?.id;
+    if (hitOlder || batch.length < 100) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return ids;
+}
+
 export async function getGuildRoles(guildId: string): Promise<DiscordRole[]> {
   return botFetch(`/guilds/${guildId}/roles`);
 }

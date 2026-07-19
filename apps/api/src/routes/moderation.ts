@@ -7,6 +7,8 @@ import {
   addRole,
   banMember,
   botGuilds,
+  bulkDeleteMessages,
+  collectUserMessagesInWindow,
   getGuild,
   getGuildChannels,
   getGuildMember,
@@ -53,12 +55,19 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
     const session = await requireSession(req);
     await ensureAccess(session.accessToken, req.params.guildId);
 
-    const [channels, roles, settingsRow] = await Promise.all([
-      getGuildChannels(req.params.guildId),
-      getGuildRoles(req.params.guildId),
-      prisma.guild.findUnique({ where: { id: req.params.guildId } }),
-    ]);
+    let channels: Awaited<ReturnType<typeof getGuildChannels>> = [];
+    let roles: Awaited<ReturnType<typeof getGuildRoles>> = [];
+    let discordError: string | null = null;
+    try {
+      [channels, roles] = await Promise.all([
+        getGuildChannels(req.params.guildId),
+        getGuildRoles(req.params.guildId),
+      ]);
+    } catch (err) {
+      discordError = err instanceof Error ? err.message : "Discord API error";
+    }
 
+    const settingsRow = await prisma.guild.findUnique({ where: { id: req.params.guildId } });
     const settings = settingsRow
       ? GuildSettingsSchema.parse(settingsRow.settings ?? {})
       : null;
@@ -86,7 +95,80 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
         })
         .sort((a, b) => b.position - a.position),
       settings,
+      discordError,
     };
+  });
+
+  app.post<{
+    Params: { guildId: string };
+    Body: {
+      channelIds: string[];
+      userIds: string[];
+      windowMinutes: number;
+    };
+  }>("/:guildId/cleanup", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+
+    const channelIds = [...new Set(req.body.channelIds ?? [])].filter(Boolean);
+    const userIds = [...new Set(req.body.userIds ?? [])].filter(Boolean);
+    const windowMinutes = Number(req.body.windowMinutes);
+    if (!channelIds.length) {
+      throw Object.assign(new Error("Pick at least one channel"), { statusCode: 400 });
+    }
+    if (!userIds.length) {
+      throw Object.assign(new Error("Pick at least one person"), { statusCode: 400 });
+    }
+    if (![15, 30, 60, 120, 360, 1440].includes(windowMinutes)) {
+      throw Object.assign(new Error("Invalid time window"), { statusCode: 400 });
+    }
+
+    const sinceMs = Date.now() - windowMinutes * 60 * 1000;
+    const userSet = new Set(userIds);
+    const perChannel: Array<{ channelId: string; deleted: number; error?: string }> = [];
+    let totalDeleted = 0;
+
+    for (const channelId of channelIds) {
+      try {
+        const ids = await collectUserMessagesInWindow({
+          channelId,
+          userIds: userSet,
+          sinceMs,
+          maxScan: 800,
+        });
+        // Bulk delete only works for messages < 14 days (all of these are)
+        await bulkDeleteMessages(
+          channelId,
+          ids,
+          `Dashboard cleanup by ${session.userId} (${windowMinutes}m)`,
+        );
+        perChannel.push({ channelId, deleted: ids.length });
+        totalDeleted += ids.length;
+      } catch (err) {
+        perChannel.push({
+          channelId,
+          deleted: 0,
+          error: err instanceof Error ? err.message : "Failed",
+        });
+      }
+      await new Promise((r) => setTimeout(r, 400));
+    }
+
+    await prisma.modLog.create({
+      data: {
+        guildId: req.params.guildId,
+        eventType: "dashboard.cleanup",
+        actorId: session.userId,
+        payload: {
+          windowMinutes,
+          userIds,
+          totalDeleted,
+          perChannel,
+        },
+      },
+    });
+
+    return { ok: true, totalDeleted, perChannel };
   });
 
   app.get<{ Params: { guildId: string } }>("/:guildId/permissions", async (req) => {
