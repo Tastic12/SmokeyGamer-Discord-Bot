@@ -51,6 +51,25 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
     return botGuilds();
   });
 
+  app.get<{ Params: { guildId: string } }>("/:guildId/channels", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+    try {
+      const channels = await getGuildChannels(req.params.guildId);
+      return {
+        channels: channels
+          .filter((c) => [0, 5].includes(Number(c.type)))
+          .map((c) => ({ id: c.id, name: c.name, type: Number(c.type) }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      };
+    } catch (err) {
+      throw Object.assign(
+        new Error(err instanceof Error ? err.message : "Could not load channels"),
+        { statusCode: 502 },
+      );
+    }
+  });
+
   app.get<{ Params: { guildId: string } }>("/:guildId/meta", async (req) => {
     const session = await requireSession(req);
     await ensureAccess(session.accessToken, req.params.guildId);
@@ -72,28 +91,47 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
       ? GuildSettingsSchema.parse(settingsRow.settings ?? {})
       : null;
 
-    return {
-      channels: channels
-        .filter((c) => [0, 5].includes(c.type))
-        .map((c) => ({ id: c.id, name: c.name, type: c.type }))
-        .sort((a, b) => a.name.localeCompare(b.name)),
-      roles: roles
+    let roleRows: Array<{
+      id: string;
+      name: string;
+      position: number;
+      color: number;
+      managed: boolean;
+      permissions: string;
+      permissionLabels: string[];
+      importantPermissions: string[];
+      isAdmin: boolean;
+    }> = [];
+    try {
+      roleRows = roles
         .filter((r) => r.name !== "@everyone")
         .map((r) => {
-          const decoded = decodePermissionFlags(r.permissions);
+          const decoded = decodePermissionFlags(r.permissions ?? "0");
           return {
             id: r.id,
             name: r.name,
-            position: r.position,
-            color: r.color,
-            managed: r.managed,
-            permissions: r.permissions,
+            position: r.position ?? 0,
+            color: r.color ?? 0,
+            managed: Boolean(r.managed),
+            permissions: r.permissions ?? "0",
             permissionLabels: decoded.labels,
             importantPermissions: decoded.important,
             isAdmin: decoded.isAdmin,
           };
         })
-        .sort((a, b) => b.position - a.position),
+        .sort((a, b) => b.position - a.position);
+    } catch (err) {
+      discordError =
+        (discordError ? `${discordError}; ` : "") +
+        (err instanceof Error ? err.message : "Failed to parse roles");
+    }
+
+    return {
+      channels: channels
+        .filter((c) => [0, 5].includes(Number(c.type)))
+        .map((c) => ({ id: c.id, name: c.name, type: Number(c.type) }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      roles: roleRows,
       settings,
       discordError,
     };

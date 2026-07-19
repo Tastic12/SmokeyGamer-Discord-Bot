@@ -16,8 +16,90 @@ const WINDOWS = [
   { minutes: 1440, label: "Last 24 hours" },
 ];
 
+async function loadChannels(guildId: string): Promise<{
+  channels: ChannelOpt[];
+  error: string | null;
+}> {
+  const errors: string[] = [];
+
+  // 1) Dedicated channels endpoint
+  try {
+    const res = await fetch(`${API_URL}/guilds/${guildId}/channels`, {
+      credentials: "include",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && Array.isArray(data.channels) && data.channels.length) {
+      return { channels: data.channels, error: null };
+    }
+    if (!res.ok) errors.push(data.error || `channels ${res.status}`);
+  } catch (e) {
+    errors.push(e instanceof Error ? e.message : "channels fetch failed");
+  }
+
+  // 2) Settings payload (same source Settings page uses)
+  try {
+    const res = await fetch(`${API_URL}/guilds/${guildId}/settings`, {
+      credentials: "include",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && Array.isArray(data.channels) && data.channels.length) {
+      return { channels: data.channels, error: null };
+    }
+    if (data.metaError) errors.push(String(data.metaError));
+  } catch (e) {
+    errors.push(e instanceof Error ? e.message : "settings fetch failed");
+  }
+
+  // 3) Meta
+  try {
+    const res = await fetch(`${API_URL}/guilds/${guildId}/meta`, {
+      credentials: "include",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && Array.isArray(data.channels) && data.channels.length) {
+      return { channels: data.channels, error: null };
+    }
+    if (data.discordError) errors.push(String(data.discordError));
+    else if (!res.ok) errors.push(data.error || `meta ${res.status}`);
+  } catch (e) {
+    errors.push(e instanceof Error ? e.message : "meta fetch failed");
+  }
+
+  // 4) Organizer snapshot (known to work when Organize can pull)
+  try {
+    const res = await fetch(`${API_URL}/organizer/${guildId}/snapshot`, {
+      credentials: "include",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      const list = (data.textChannels ?? data.channels ?? []) as Array<{
+        id: string;
+        name: string;
+        typeLabel?: string;
+        type?: number;
+      }>;
+      const channels = list
+        .filter((c) => c.typeLabel === "text" || c.type === 0 || c.type === 5 || !c.typeLabel)
+        .map((c) => ({ id: c.id, name: c.name }));
+      // de-dupe
+      const byId = new Map(channels.map((c) => [c.id, c]));
+      if (byId.size) return { channels: [...byId.values()], error: null };
+    } else {
+      errors.push(data.error || `snapshot ${res.status}`);
+    }
+  } catch (e) {
+    errors.push(e instanceof Error ? e.message : "snapshot fetch failed");
+  }
+
+  return {
+    channels: [],
+    error: errors[0] || "Could not load any text channels",
+  };
+}
+
 export default function CleanupPage() {
   const params = useParams<{ guildId: string }>();
+  const guildId = String(params.guildId);
   const [channels, setChannels] = useState<ChannelOpt[]>([]);
   const [members, setMembers] = useState<MemberOpt[]>([]);
   const [selectedChannels, setSelectedChannels] = useState<Set<string>>(new Set());
@@ -27,24 +109,34 @@ export default function CleanupPage() {
   const [status, setStatus] = useState<string | null>("Loading…");
   const [result, setResult] = useState<string | null>(null);
 
-  useEffect(() => {
+  async function reload() {
     setStatus("Loading channels & members…");
-    Promise.all([
-      fetch(`${API_URL}/guilds/${params.guildId}/meta`, { credentials: "include" }).then((r) =>
-        r.json(),
-      ),
-      fetch(`${API_URL}/guilds/${params.guildId}/members?limit=500`, {
+    setResult(null);
+
+    const channelResult = await loadChannels(guildId);
+    setChannels(channelResult.channels);
+
+    try {
+      const memRes = await fetch(`${API_URL}/guilds/${guildId}/members?limit=500`, {
         credentials: "include",
-      }).then((r) => r.json()),
-    ])
-      .then(([meta, mem]) => {
-        setChannels(meta.channels ?? []);
-        setMembers(mem.members ?? []);
-        if (meta.discordError) setStatus(`Channel load issue: ${meta.discordError}`);
-        else setStatus(null);
-      })
-      .catch(() => setStatus("Failed to load"));
-  }, [params.guildId]);
+      });
+      const mem = await memRes.json().catch(() => ({}));
+      if (memRes.ok) setMembers(mem.members ?? []);
+      else setMembers([]);
+    } catch {
+      setMembers([]);
+    }
+
+    if (!channelResult.channels.length) {
+      setStatus(channelResult.error || "No channels found");
+    } else {
+      setStatus(null);
+    }
+  }
+
+  useEffect(() => {
+    void reload();
+  }, [guildId]);
 
   const filteredMembers = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -82,7 +174,7 @@ export default function CleanupPage() {
 
     setStatus("Cleaning up — this can take a bit…");
     setResult(null);
-    const res = await fetch(`${API_URL}/guilds/${params.guildId}/cleanup`, {
+    const res = await fetch(`${API_URL}/guilds/${guildId}/cleanup`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
@@ -115,13 +207,11 @@ export default function CleanupPage() {
         <h2>Cleanup spam</h2>
         <p className="muted">
           Delete recent messages from one or more people in the channels you pick — e.g. last 30
-          minutes of spam images/text. Discord only allows bulk delete of messages newer than 14
-          days (these windows are fine).
+          minutes of spam. Also available in Discord as <code>/purge</code> in a channel.
         </p>
-        <p className="muted">
-          Tip: you can also use <code>/purge</code> in Discord for a quick clear in the current
-          channel.
-        </p>
+        <button className="btn secondary" type="button" onClick={() => void reload()}>
+          Reload channels
+        </button>
       </section>
 
       <section className="panel">
@@ -138,14 +228,21 @@ export default function CleanupPage() {
         </select>
       </section>
 
-      <div style={{ display: "grid", gap: "1rem", gridTemplateColumns: "1fr 1fr" }}>
+      <div
+        style={{
+          display: "grid",
+          gap: "1rem",
+          gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+        }}
+      >
         <section className="panel" style={{ maxHeight: "60vh", overflow: "auto" }}>
-          <h3>2. Channels</h3>
+          <h3>2. Channels ({channels.length})</h3>
           <div className="row" style={{ marginBottom: "0.5rem" }}>
             <button
               className="btn secondary"
               type="button"
               onClick={() => setSelectedChannels(new Set(channels.map((c) => c.id)))}
+              disabled={!channels.length}
             >
               Select all
             </button>
@@ -169,11 +266,15 @@ export default function CleanupPage() {
               #{c.name}
             </label>
           ))}
-          {!channels.length && <p className="muted">No channels loaded</p>}
+          {!channels.length && (
+            <p className="muted">
+              No channels loaded. {status ? `(${status})` : "Try Reload channels."}
+            </p>
+          )}
         </section>
 
         <section className="panel" style={{ maxHeight: "60vh", overflow: "auto" }}>
-          <h3>3. People</h3>
+          <h3>3. People ({members.length})</h3>
           <input
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
