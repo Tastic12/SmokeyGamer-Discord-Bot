@@ -1,6 +1,7 @@
 import {
   ChatInputCommandInteraction,
   Events,
+  GuildMember,
   Interaction,
   MessageFlags,
 } from "discord.js";
@@ -17,7 +18,25 @@ async function handleChatInput(
   const command = client.commands.get(interaction.commandName);
   if (!command) return;
 
-  if (!interaction.inGuild() || !interaction.guild || !interaction.member) {
+  // Prefer guildId over cached guild — cache can be empty briefly after deploy.
+  const guildId = interaction.guildId;
+  if (!guildId) {
+    // Allow non-moderation utility commands in DMs
+    if (command.data.name === "ping") {
+      try {
+        await command.execute(interaction, client);
+      } catch (err) {
+        logger.error({ err, command: command.data.name }, "Command error");
+        await interaction
+          .reply({
+            content: "Something went wrong running that command.",
+            flags: MessageFlags.Ephemeral,
+          })
+          .catch(() => null);
+      }
+      return;
+    }
+
     await interaction.reply({
       content: "This command can only be used in a server.",
       flags: MessageFlags.Ephemeral,
@@ -25,7 +44,31 @@ async function handleChatInput(
     return;
   }
 
-  const member = await interaction.guild.members.fetch(interaction.user.id);
+  const guild =
+    interaction.guild ?? (await client.guilds.fetch(guildId).catch(() => null));
+  if (!guild) {
+    await interaction.reply({
+      content:
+        "I can't see this server yet. Kick/re-invite the bot, or wait a few seconds and try again.",
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  let member: GuildMember;
+  try {
+    member =
+      interaction.member instanceof GuildMember
+        ? interaction.member
+        : await guild.members.fetch(interaction.user.id);
+  } catch {
+    await interaction.reply({
+      content: "Couldn't load your member profile in this server. Try again in a moment.",
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
   const rank = await getMemberRank(member);
 
   if (command.minRank != null && (rank == null || rank < command.minRank)) {
