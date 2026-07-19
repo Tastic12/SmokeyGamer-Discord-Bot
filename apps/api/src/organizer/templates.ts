@@ -28,77 +28,119 @@ export type ServerTemplate = {
 };
 
 /**
- * Smokey's friends gaming layout — matches how the server is actually used.
- * Roles: Judge → Solicitors → Peasants (no Owner/Admin ladder).
- * Text up top; voice is just AFK at the bottom. No rules/announcements.
+ * Smokey Friends Gaming — Welcome → General → Showcases → Owner, plus AFK.
+ * Newcomer = just joined (sees #welcome). Member = community. Owner = private lounge.
+ * Game-updates channel is ready for a future Steam API feed.
  */
 export const SMOKEY_FRIENDS_GAMING: ServerTemplate = {
   id: "smokey-friends-gaming",
   name: "Smokey Friends Gaming",
   description:
-    "Judge / Solicitors / Peasants. Reuses general + music; private solicitors & judges chats; AFK voice only. No rules/announcements.",
+    "Welcome (new joiners) + announcements & game-updates, general/clips/music, showcases, owner-only lounge + AFK.",
   roles: [
     {
-      key: "judge",
-      name: "Judge",
-      color: 0xe74c3c,
+      key: "owner",
+      name: "Owner",
+      color: 0xf1c40f,
       hoist: true,
-      // Strong mod powers — Discord server owner still owns the guild
-      permissions: "1099780068534",
+      permissions: "8",
     },
     {
-      key: "solicitors",
-      name: "Solicitors",
-      color: 0x3498db,
+      key: "member",
+      name: "Member",
+      color: 0x2ecc71,
       hoist: true,
       permissions: "0",
     },
     {
-      key: "peasants",
-      name: "Peasants",
+      key: "newcomer",
+      name: "Newcomer",
       color: 0x95a5a6,
       hoist: true,
       permissions: "0",
     },
   ],
   channels: [
-    { key: "cat_text", name: "TEXT", type: "category" },
+    { key: "cat_welcome", name: "WELCOME", type: "category" },
+    {
+      key: "welcome",
+      name: "welcome",
+      type: "text",
+      parentKey: "cat_welcome",
+      topic: "New joiners only — say hi here. Staff can see this too.",
+      access: ["owner", "newcomer"],
+    },
+    {
+      key: "announcements",
+      name: "announcements",
+      type: "text",
+      parentKey: "cat_welcome",
+      topic: "Server announcements",
+      sendAccess: ["owner"],
+    },
+    {
+      key: "game-updates",
+      name: "game-updates",
+      type: "text",
+      parentKey: "cat_welcome",
+      topic: "Game / Steam updates (feed coming soon)",
+      sendAccess: ["owner"],
+    },
+
+    { key: "cat_general", name: "GENERAL", type: "category" },
     {
       key: "general",
       name: "general",
       type: "text",
-      parentKey: "cat_text",
-      topic: "Main chat — everyone hangs out here",
+      parentKey: "cat_general",
+      topic: "Main chat",
     },
     {
-      key: "music",
-      name: "music",
+      key: "clips",
+      name: "clips",
       type: "text",
-      parentKey: "cat_text",
-      topic: "Music box commands — keep other chats clean",
+      parentKey: "cat_general",
+      topic: "Upload clips / highlights / MP4s",
     },
     {
-      key: "mark-score",
-      name: "mark-score",
+      key: "music-commands",
+      name: "music-commands",
       type: "text",
-      parentKey: "cat_text",
-      topic: "Scores / mark tracking",
+      parentKey: "cat_general",
+      topic: "Music bot commands only",
+    },
+
+    { key: "cat_showcases", name: "SHOWCASES", type: "category" },
+    {
+      key: "cod-class-setups",
+      name: "cod-class-setups",
+      type: "text",
+      parentKey: "cat_showcases",
+      topic: "Best Call of Duty class setups",
     },
     {
-      key: "solicitors",
-      name: "solicitors",
+      key: "arena-breakout-builds",
+      name: "arena-breakout-builds",
       type: "text",
-      parentKey: "cat_text",
-      topic: "Solicitors private chat",
-      access: ["judge", "solicitors"],
+      parentKey: "cat_showcases",
+      topic: "Best Arena Breakout Infinite weapon builds",
+    },
+
+    { key: "cat_owner", name: "OWNER", type: "category", access: ["owner"] },
+    {
+      key: "owner-chat",
+      name: "owner-chat",
+      type: "text",
+      parentKey: "cat_owner",
+      topic: "Owner private chat — grant others access in Discord if you want",
+      access: ["owner"],
     },
     {
-      key: "judges",
-      name: "judges",
-      type: "text",
-      parentKey: "cat_text",
-      topic: "Judges only",
-      access: ["judge"],
+      key: "owner-vc",
+      name: "Owner",
+      type: "voice",
+      parentKey: "cat_owner",
+      access: ["owner"],
     },
 
     { key: "cat_voice", name: "VOICE", type: "category" },
@@ -107,7 +149,6 @@ export const SMOKEY_FRIENDS_GAMING: ServerTemplate = {
       name: "AFK",
       type: "voice",
       parentKey: "cat_voice",
-      topic: "AFK channel — set as server AFK in Discord settings if needed",
     },
   ],
 };

@@ -104,22 +104,25 @@ export function buildPlan(
       const lower = r.name.toLowerCase();
       const has = (key: string) => template.roles.some((x) => x.key === key);
       let templateKey: string | null = null;
-      if (/judge/.test(lower) && has("judge")) templateKey = "judge";
+      if (/^owner$|server owner/.test(lower) && has("owner")) templateKey = "owner";
+      else if (/newcomer|newbie|new\s*member/.test(lower) && has("newcomer")) templateKey = "newcomer";
+      else if (/judge/.test(lower) && has("judge")) templateKey = "judge";
       else if (/solicitor/.test(lower) && has("solicitors")) templateKey = "solicitors";
       else if (/peasant/.test(lower) && has("peasants")) templateKey = "peasants";
-      else if (/^owner$|server owner/.test(lower) && has("owner")) templateKey = "owner";
       else if (/(admin|owner|mod|staff|judge)/.test(lower)) {
-        if (has("judge")) templateKey = "judge";
+        if (has("owner")) templateKey = "owner";
+        else if (has("judge")) templateKey = "judge";
         else if (has("admin")) templateKey = "admin";
         else if (has("mod")) templateKey = "mod";
-      } else if (/(friend|homie|close|gamer|gaming)/.test(lower)) {
-        if (has("solicitors")) templateKey = "solicitors";
+      } else if (/(friend|homie|close|gamer|gaming|solicitor)/.test(lower)) {
+        if (has("member")) templateKey = "member";
+        else if (has("solicitors")) templateKey = "solicitors";
         else if (has("friends")) templateKey = "friends";
-        else if (has("gamer")) templateKey = "gamer";
-      } else if (/(people|member|verified|newbie|new|peasant)/.test(lower)) {
-        if (has("peasants")) templateKey = "peasants";
+      } else if (/(people|member|verified|peasant)/.test(lower)) {
+        if (has("member")) templateKey = "member";
+        else if (has("newcomer")) templateKey = "newcomer";
+        else if (has("peasants")) templateKey = "peasants";
         else if (has("people")) templateKey = "people";
-        else if (has("member")) templateKey = "member";
       }
       return { oldRoleId: r.id, oldName: r.name, templateKey };
     });
@@ -266,19 +269,24 @@ export async function applyTemplate(options: {
     log.push(`channels.archived:${archived}`);
   }
 
-  // Wire bot settings: auto-role + staff alerts (joins/logs if present)
-  const joinsId = channelIdByKey.get("joins");
+  // Wire bot settings: #welcome + Newcomer auto-role; owner for staff alerts
+  const welcomeId =
+    channelIdByKey.get("welcome") ?? channelIdByKey.get("joins");
   const staffLogId =
+    channelIdByKey.get("owner-chat") ??
     channelIdByKey.get("admin-logs") ??
-    channelIdByKey.get("mod-logs") ??
-    channelIdByKey.get("judges");
+    channelIdByKey.get("mod-logs");
   const autoRoleId =
+    roleIdByKey.get("newcomer") ??
     roleIdByKey.get("peasants") ??
     roleIdByKey.get("people") ??
     roleIdByKey.get("member");
-  const staffRoleId =
-    roleIdByKey.get("judge") ?? roleIdByKey.get("admin") ?? roleIdByKey.get("mod");
   const ownerRoleId2 = roleIdByKey.get("owner");
+  const staffRoleId =
+    ownerRoleId2 ??
+    roleIdByKey.get("judge") ??
+    roleIdByKey.get("admin") ??
+    roleIdByKey.get("mod");
 
   const guildRow = await prisma.guild.upsert({
     where: { id: guildId },
@@ -288,12 +296,12 @@ export async function applyTemplate(options: {
   const current = GuildSettingsSchema.parse(guildRow.settings ?? {});
   const next = GuildSettingsSchema.parse({
     ...current,
-    welcomeEnabled: Boolean(joinsId ?? current.welcomeChannelId),
-    welcomeChannelId: joinsId ?? current.welcomeChannelId,
+    welcomeEnabled: Boolean(welcomeId ?? current.welcomeChannelId),
+    welcomeChannelId: welcomeId ?? current.welcomeChannelId,
     autoRoleId: autoRoleId ?? current.autoRoleId,
     modLogChannelId: staffLogId ?? current.modLogChannelId,
     messageLogChannelId: staffLogId ?? current.messageLogChannelId,
-    memberLogChannelId: joinsId ?? current.memberLogChannelId,
+    memberLogChannelId: welcomeId ?? current.memberLogChannelId,
     raidAlertChannelId: staffLogId ?? current.raidAlertChannelId,
     modAlertRoleId: staffRoleId ?? current.modAlertRoleId,
   });
@@ -303,18 +311,17 @@ export async function applyTemplate(options: {
   });
   log.push("settings.wired");
 
-  if (staffRoleId) {
-    await prisma.staffRole.upsert({
-      where: { guildId_roleId: { guildId, roleId: staffRoleId } },
-      create: { guildId, roleId: staffRoleId, rank: 40 },
-      update: { rank: 40 },
-    });
-  }
   if (ownerRoleId2) {
     await prisma.staffRole.upsert({
       where: { guildId_roleId: { guildId, roleId: ownerRoleId2 } },
       create: { guildId, roleId: ownerRoleId2, rank: 50 },
       update: { rank: 50 },
+    });
+  } else if (staffRoleId) {
+    await prisma.staffRole.upsert({
+      where: { guildId_roleId: { guildId, roleId: staffRoleId } },
+      create: { guildId, roleId: staffRoleId, rank: 40 },
+      update: { rank: 40 },
     });
   }
 
@@ -400,13 +407,21 @@ function sleep(ms: number) {
 function channelNameAliases(canonical: string): string[] {
   const n = canonical.toLowerCase();
   const map: Record<string, string[]> = {
-    music: ["music", "music-box", "musicbox"],
-    "music-box": ["music", "music-box", "musicbox"],
-    "mark-score": ["mark-score", "markscore", "pass-mark-score", "score"],
-    solicitors: ["solicitors", "solicitor", "solicitors-private", "solicitors-chat"],
-    judges: ["judges", "judge", "judges-only", "only-judges"],
+    music: ["music", "music-box", "musicbox", "music-commands"],
+    "music-commands": ["music-commands", "music", "music-box", "musicbox"],
+    "music-box": ["music", "music-box", "musicbox", "music-commands"],
+    "game-updates": ["game-updates", "game-announcements", "steam-updates"],
+    "cod-class-setups": ["cod-class-setups", "cod-classes", "call-of-duty-classes"],
+    "arena-breakout-builds": [
+      "arena-breakout-builds",
+      "arena-breakout",
+      "abi-builds",
+    ],
+    "owner-chat": ["owner-chat", "owner", "owners"],
+    welcome: ["welcome", "joins"],
     afk: ["afk", "afk-channel"],
     general: ["general", "chat"],
+    clips: ["clips", "clip"],
   };
   return map[n] ?? [n];
 }
@@ -414,6 +429,9 @@ function channelNameAliases(canonical: string): string[] {
 function roleNameAliases(canonical: string): string[] {
   const n = canonical.toLowerCase();
   const map: Record<string, string[]> = {
+    owner: ["owner", "owners"],
+    member: ["member", "members"],
+    newcomer: ["newcomer", "newcomers", "newbie"],
     judge: ["judge", "judges"],
     solicitors: ["solicitors", "solicitor"],
     peasants: ["peasants", "peasant"],

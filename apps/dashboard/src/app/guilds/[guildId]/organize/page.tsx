@@ -136,14 +136,12 @@ export default function OrganizePage() {
 
   const templateKeys = Array.from(
     new Set([
-      "judge",
-      "solicitors",
-      "peasants",
       "owner",
+      "member",
+      "newcomer",
       "admin",
       "mod",
       "friends",
-      "member",
       ...(plan?.createRoles.map((r) => r.key) ?? []),
       ...(plan?.reuseRoles.map((r) => r.key) ?? []),
     ]),

@@ -13,7 +13,18 @@ type MemberRow = {
 };
 
 type MemberDetails = {
-  member: MemberRow & { timedOutUntil?: string | null };
+  member: MemberRow & {
+    timedOutUntil?: string | null;
+    isOwner?: boolean;
+    roleDetails?: Array<{
+      id: string;
+      name: string;
+      color: number;
+      importantPermissions: string[];
+      isAdmin: boolean;
+    }>;
+    importantPermissions?: string[];
+  };
   activeWarningCount: number;
   cases: Array<{ caseNumber: number; type: string; reason: string }>;
 };
@@ -131,6 +142,33 @@ export default function ModeratePage() {
             </p>
             <p>
               Active warnings: <strong>{selected.activeWarningCount}</strong>
+            </p>
+
+            <h3 style={{ marginTop: "1rem" }}>Roles & permissions</h3>
+            {selected.member.isOwner && (
+              <p>
+                <span className="badge danger">Server owner</span>
+              </p>
+            )}
+            <ul>
+              {(selected.member.roleDetails ?? []).map((r) => (
+                <li key={r.id}>
+                  <strong>@{r.name}</strong>
+                  {r.importantPermissions.length > 0 && (
+                    <span className="muted">
+                      {" "}
+                      — {r.importantPermissions.join(", ")}
+                    </span>
+                  )}
+                </li>
+              ))}
+              {!selected.member.roleDetails?.length && (
+                <li className="muted">@everyone only</li>
+              )}
+            </ul>
+            <p className="muted" style={{ marginTop: "0.35rem" }}>
+              Elevated:{" "}
+              {(selected.member.importantPermissions ?? []).join(", ") || "none"}
             </p>
 
             <label>

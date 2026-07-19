@@ -6,6 +6,7 @@ import { requireSession } from "../lib/session.js";
 import {
   banMember,
   botGuilds,
+  getGuild,
   getGuildChannels,
   getGuildMember,
   getGuildRoles,
@@ -15,6 +16,10 @@ import {
   setLockdown,
   timeoutMember,
 } from "../lib/bot-discord.js";
+import {
+  combinePermissionBits,
+  decodePermissionFlags,
+} from "../lib/discord-permissions.js";
 import { createModCase } from "../services/cases.js";
 
 async function ensureAccess(accessToken: string, guildId: string) {
@@ -63,10 +68,100 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
         .sort((a, b) => a.name.localeCompare(b.name)),
       roles: roles
         .filter((r) => r.name !== "@everyone")
-        .map((r) => ({ id: r.id, name: r.name, position: r.position }))
+        .map((r) => {
+          const decoded = decodePermissionFlags(r.permissions);
+          return {
+            id: r.id,
+            name: r.name,
+            position: r.position,
+            color: r.color,
+            managed: r.managed,
+            permissions: r.permissions,
+            permissionLabels: decoded.labels,
+            importantPermissions: decoded.important,
+            isAdmin: decoded.isAdmin,
+          };
+        })
         .sort((a, b) => b.position - a.position),
       settings,
     };
+  });
+
+  app.get<{ Params: { guildId: string } }>("/:guildId/permissions", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+
+    const [roles, membersPage, guildInfo, staffRoles] = await Promise.all([
+      getGuildRoles(req.params.guildId),
+      listGuildMembers(req.params.guildId),
+      getGuild(req.params.guildId),
+      prisma.staffRole.findMany({ where: { guildId: req.params.guildId } }),
+    ]);
+
+    // Load more members for counts (capped)
+    const allMembers = [...membersPage];
+    let after = membersPage[membersPage.length - 1]?.user?.id;
+    for (let i = 0; i < 4 && after; i++) {
+      const batch = await listGuildMembers(req.params.guildId, after);
+      if (!batch.length) break;
+      allMembers.push(...batch);
+      after = batch[batch.length - 1]?.user?.id;
+      if (batch.length < 1000) break;
+    }
+
+    const staffByRole = new Map(staffRoles.map((s) => [s.roleId, s.rank]));
+    const everyone = roles.find((r) => r.id === req.params.guildId);
+    const roleRows = roles
+      .filter((r) => r.name !== "@everyone")
+      .map((r) => {
+        const decoded = decodePermissionFlags(r.permissions);
+        const holders = allMembers.filter(
+          (m) => m.roles.includes(r.id) && !m.user?.bot,
+        ).length;
+        return {
+          id: r.id,
+          name: r.name,
+          color: r.color,
+          position: r.position,
+          managed: r.managed,
+          memberCount: holders,
+          botStaffRank: staffByRole.get(r.id) ?? null,
+          permissionLabels: decoded.labels,
+          importantPermissions: decoded.important,
+          isAdmin: decoded.isAdmin,
+        };
+      })
+      .sort((a, b) => b.position - a.position);
+
+    const people = allMembers
+      .filter((m) => m.user && !m.user.bot)
+      .map((m) => {
+        const memberRoles = roles.filter(
+          (r) => r.name !== "@everyone" && m.roles.includes(r.id),
+        );
+        const bits = combinePermissionBits([
+          everyone?.permissions ?? "0",
+          ...memberRoles.map((r) => r.permissions),
+        ]);
+        const decoded = decodePermissionFlags(bits);
+        const isOwner = m.user!.id === guildInfo.owner_id;
+        return {
+          id: m.user!.id,
+          displayName: m.nick || m.user!.global_name || m.user!.username || "unknown",
+          username: m.user!.username ?? "unknown",
+          isOwner,
+          roles: memberRoles
+            .sort((a, b) => b.position - a.position)
+            .map((r) => ({ id: r.id, name: r.name, color: r.color })),
+          importantPermissions: isOwner
+            ? ["Server Owner (full control)"]
+            : decoded.important,
+          isAdmin: isOwner || decoded.isAdmin,
+        };
+      })
+      .sort((a, b) => a.displayName.localeCompare(b.displayName));
+
+    return { roles: roleRows, members: people };
   });
 
   app.get<{
@@ -156,32 +251,46 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
       const session = await requireSession(req);
       await ensureAccess(session.accessToken, req.params.guildId);
 
-      const [member, warnings, cases, punishments, notes] = await Promise.all([
-        getGuildMember(req.params.guildId, req.params.userId),
-        prisma.warning.findMany({
-          where: { guildId: req.params.guildId, targetId: req.params.userId },
-          orderBy: { createdAt: "desc" },
-          take: 20,
-          include: { case: true },
-        }),
-        prisma.case.findMany({
-          where: { guildId: req.params.guildId, targetId: req.params.userId },
-          orderBy: { caseNumber: "desc" },
-          take: 20,
-        }),
-        prisma.punishment.findMany({
-          where: {
-            guildId: req.params.guildId,
-            targetId: req.params.userId,
-            active: true,
-          },
-        }),
-        prisma.staffNote.findMany({
-          where: { guildId: req.params.guildId, targetId: req.params.userId },
-          orderBy: { createdAt: "desc" },
-          take: 20,
-        }),
+      const [member, roles, guildInfo, warnings, cases, punishments, notes] =
+        await Promise.all([
+          getGuildMember(req.params.guildId, req.params.userId),
+          getGuildRoles(req.params.guildId),
+          getGuild(req.params.guildId),
+          prisma.warning.findMany({
+            where: { guildId: req.params.guildId, targetId: req.params.userId },
+            orderBy: { createdAt: "desc" },
+            take: 20,
+            include: { case: true },
+          }),
+          prisma.case.findMany({
+            where: { guildId: req.params.guildId, targetId: req.params.userId },
+            orderBy: { caseNumber: "desc" },
+            take: 20,
+          }),
+          prisma.punishment.findMany({
+            where: {
+              guildId: req.params.guildId,
+              targetId: req.params.userId,
+              active: true,
+            },
+          }),
+          prisma.staffNote.findMany({
+            where: { guildId: req.params.guildId, targetId: req.params.userId },
+            orderBy: { createdAt: "desc" },
+            take: 20,
+          }),
+        ]);
+
+      const everyone = roles.find((r) => r.id === req.params.guildId);
+      const memberRoles = roles
+        .filter((r) => r.name !== "@everyone" && member.roles.includes(r.id))
+        .sort((a, b) => b.position - a.position);
+      const isOwner = member.user?.id === guildInfo.owner_id;
+      const bits = combinePermissionBits([
+        everyone?.permissions ?? "0",
+        ...memberRoles.map((r) => r.permissions),
       ]);
+      const decoded = decodePermissionFlags(bits);
 
       return {
         member: {
@@ -190,6 +299,23 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
           displayName: member.nick || member.user?.global_name || member.user?.username,
           avatar: member.user?.avatar ?? null,
           roles: member.roles,
+          roleDetails: memberRoles.map((r) => {
+            const rd = decodePermissionFlags(r.permissions);
+            return {
+              id: r.id,
+              name: r.name,
+              color: r.color,
+              importantPermissions: rd.important,
+              isAdmin: rd.isAdmin,
+            };
+          }),
+          isOwner,
+          importantPermissions: isOwner
+            ? ["Server Owner (full control)"]
+            : decoded.important,
+          permissionLabels: isOwner
+            ? ["Server Owner (full control)"]
+            : decoded.labels,
           joinedAt: member.joined_at,
           timedOutUntil: member.communication_disabled_until,
         },
