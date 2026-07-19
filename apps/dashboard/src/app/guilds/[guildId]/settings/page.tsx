@@ -103,33 +103,53 @@ export default function SettingsPage() {
     setStatus(res.ok ? "Saved" : "Save failed");
   }
 
-  async function fixWelcomeLogsMix() {
-    if (!settings) return;
-    const next = {
-      ...settings,
-      memberLogChannelId: suggestedLogsId,
-      modLogChannelId: settings.modLogChannelId === settings.welcomeChannelId
-        ? suggestedLogsId
-        : settings.modLogChannelId,
-      messageLogChannelId:
-        settings.messageLogChannelId === settings.welcomeChannelId
-          ? suggestedLogsId
-          : settings.messageLogChannelId,
-    };
+  async function saveSettings(next: Settings, okMessage: string) {
     setSettings(next);
-    setStatus("Saving fix…");
+    setStatus("Saving…");
     const res = await fetch(`${API_URL}/guilds/${params.guildId}/settings`, {
       method: "PATCH",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(next),
     });
-    setStatus(
-      res.ok
-        ? suggestedLogsId
-          ? `Fixed — role updates now go to #${channelName(suggestedLogsId)}`
-          : "Cleared member log from welcome (pick a logs channel below)"
-        : "Fix failed",
+    setStatus(res.ok ? okMessage : "Save failed");
+  }
+
+  async function fixWelcomeLogsMix() {
+    if (!settings) return;
+    const next = {
+      ...settings,
+      memberLogChannelId: suggestedLogsId,
+      modLogChannelId:
+        settings.modLogChannelId === settings.welcomeChannelId
+          ? suggestedLogsId
+          : settings.modLogChannelId,
+      messageLogChannelId:
+        settings.messageLogChannelId === settings.welcomeChannelId
+          ? suggestedLogsId
+          : settings.messageLogChannelId,
+    };
+    await saveSettings(
+      next,
+      suggestedLogsId
+        ? `Fixed — role updates now go to #${channelName(suggestedLogsId)}`
+        : "Cleared member log from welcome (pick a logs channel below)",
+    );
+  }
+
+  /** Point every log type at one channel (e.g. #server-logs). Welcome stays separate. */
+  async function useOneChannelForAllLogs(channelId: string | null) {
+    if (!settings || !channelId) return;
+    const next = {
+      ...settings,
+      memberLogChannelId: channelId,
+      modLogChannelId: channelId,
+      messageLogChannelId: channelId,
+      raidAlertChannelId: channelId,
+    };
+    await saveSettings(
+      next,
+      `All server logs now go to #${channelName(channelId)}. Welcome channel is unchanged.`,
     );
   }
 
@@ -201,48 +221,78 @@ export default function SettingsPage() {
             </select>
           </label>
 
-          <h3 style={{ marginTop: "1rem" }}>Logs (staff noise)</h3>
+          <h3 style={{ marginTop: "1rem" }}>Server logs</h3>
+          <p className="muted">
+            To put <strong>everything</strong> in #server-logs under Owner: pick that channel below
+            and click the button. That covers joins/leaves, role & permission changes, channels
+            created/deleted, mod actions, and message edits/deletes.
+          </p>
           <label>
-            Member log channel
-            <span className="muted" style={{ display: "block", fontWeight: 400 }}>
-              Role updates, nickname changes. Keep this out of #welcome.
-            </span>
+            Send all server logs to this channel
             <ChannelSelect
-              value={settings.memberLogChannelId}
-              onChange={(id) => setSettings({ ...settings, memberLogChannelId: id })}
+              value={
+                settings.memberLogChannelId &&
+                settings.memberLogChannelId === settings.modLogChannelId &&
+                settings.memberLogChannelId === settings.messageLogChannelId
+                  ? settings.memberLogChannelId
+                  : suggestedLogsId
+              }
+              onChange={(id) => {
+                if (id) void useOneChannelForAllLogs(id);
+              }}
               channels={channelOptions}
             />
           </label>
-          <label>
-            Mod log channel
-            <span className="muted" style={{ display: "block", fontWeight: 400 }}>
-              Warns, kicks, bans, timeouts.
-            </span>
-            <ChannelSelect
-              value={settings.modLogChannelId}
-              onChange={(id) => setSettings({ ...settings, modLogChannelId: id })}
-              channels={channelOptions}
-            />
-          </label>
-          <label>
-            Message log channel
-            <span className="muted" style={{ display: "block", fontWeight: 400 }}>
-              Deleted / edited messages.
-            </span>
-            <ChannelSelect
-              value={settings.messageLogChannelId}
-              onChange={(id) => setSettings({ ...settings, messageLogChannelId: id })}
-              channels={channelOptions}
-            />
-          </label>
-          <label>
-            Raid alert channel
-            <ChannelSelect
-              value={settings.raidAlertChannelId}
-              onChange={(id) => setSettings({ ...settings, raidAlertChannelId: id })}
-              channels={channelOptions}
-            />
-          </label>
+          <div className="row" style={{ marginBottom: "1rem" }}>
+            <button
+              className="btn"
+              type="button"
+              disabled={!suggestedLogsId}
+              onClick={() => void useOneChannelForAllLogs(suggestedLogsId)}
+            >
+              {suggestedLogsId
+                ? `Use #${channelName(suggestedLogsId)} for all logs`
+                : "Create #server-logs first"}
+            </button>
+          </div>
+
+          <details>
+            <summary style={{ cursor: "pointer", marginBottom: "0.75rem" }}>
+              Advanced: separate log channels
+            </summary>
+            <label>
+              Member log (joins, leaves, roles, nicknames, role permission changes)
+              <ChannelSelect
+                value={settings.memberLogChannelId}
+                onChange={(id) => setSettings({ ...settings, memberLogChannelId: id })}
+                channels={channelOptions}
+              />
+            </label>
+            <label>
+              Mod log (warns, kicks, bans, channel create/delete)
+              <ChannelSelect
+                value={settings.modLogChannelId}
+                onChange={(id) => setSettings({ ...settings, modLogChannelId: id })}
+                channels={channelOptions}
+              />
+            </label>
+            <label>
+              Message log (deleted / edited messages)
+              <ChannelSelect
+                value={settings.messageLogChannelId}
+                onChange={(id) => setSettings({ ...settings, messageLogChannelId: id })}
+                channels={channelOptions}
+              />
+            </label>
+            <label>
+              Raid alert channel
+              <ChannelSelect
+                value={settings.raidAlertChannelId}
+                onChange={(id) => setSettings({ ...settings, raidAlertChannelId: id })}
+                channels={channelOptions}
+              />
+            </label>
+          </details>
           <label>
             Raid alert role (who gets pinged)
             <select

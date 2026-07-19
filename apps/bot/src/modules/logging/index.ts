@@ -11,6 +11,7 @@ import {
   AuditLogEvent,
   VoiceState,
   GuildBan,
+  Role,
 } from "discord.js";
 import type { BotModule } from "../../types.js";
 import { saveEvidenceFromMessage } from "../../services/evidence.js";
@@ -31,6 +32,119 @@ async function resolveMessage(message: Message | PartialMessage): Promise<Messag
 const loggingModule: BotModule = {
   name: "logging",
   events: [
+    {
+      name: Events.GuildMemberAdd,
+      async execute(...args: unknown[]) {
+        const member = args[0] as GuildMember;
+        await writeModLog({
+          guildId: member.guild.id,
+          eventType: "member.join",
+          targetId: member.id,
+          payload: { username: member.user.tag },
+        });
+        const embed = new EmbedBuilder()
+          .setColor(Colors.Green)
+          .setTitle("Member joined")
+          .setThumbnail(member.user.displayAvatarURL())
+          .addFields(
+            { name: "User", value: `${member} (\`${member.id}\`)` },
+            {
+              name: "Account created",
+              value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:R>`,
+              inline: true,
+            },
+          )
+          .setTimestamp();
+        await sendLogEmbed(member.guild, "memberLogChannelId", embed);
+      },
+    },
+    {
+      name: Events.GuildMemberRemove,
+      async execute(...args: unknown[]) {
+        const member = args[0] as GuildMember | PartialGuildMember;
+        const user = member.user;
+        if (!user) return;
+        await writeModLog({
+          guildId: member.guild.id,
+          eventType: "member.leave",
+          targetId: user.id,
+          payload: { username: user.tag },
+        });
+        const embed = new EmbedBuilder()
+          .setColor(Colors.DarkGrey)
+          .setTitle("Member left")
+          .addFields({ name: "User", value: `${user.tag} (\`${user.id}\`)` })
+          .setTimestamp();
+        await sendLogEmbed(member.guild, "memberLogChannelId", embed);
+      },
+    },
+    {
+      name: Events.GuildRoleCreate,
+      async execute(...args: unknown[]) {
+        const role = args[0] as Role;
+        const embed = new EmbedBuilder()
+          .setColor(Colors.Green)
+          .setTitle("Role created")
+          .setDescription(`${role} (\`${role.name}\`)`)
+          .setTimestamp();
+        await writeModLog({
+          guildId: role.guild.id,
+          eventType: "role.create",
+          payload: { roleId: role.id, name: role.name },
+        });
+        await sendLogEmbed(role.guild, "memberLogChannelId", embed);
+      },
+    },
+    {
+      name: Events.GuildRoleDelete,
+      async execute(...args: unknown[]) {
+        const role = args[0] as Role;
+        const embed = new EmbedBuilder()
+          .setColor(Colors.Red)
+          .setTitle("Role deleted")
+          .setDescription(`\`${role.name}\``)
+          .setTimestamp();
+        await writeModLog({
+          guildId: role.guild.id,
+          eventType: "role.delete",
+          payload: { roleId: role.id, name: role.name },
+        });
+        await sendLogEmbed(role.guild, "memberLogChannelId", embed);
+      },
+    },
+    {
+      name: Events.GuildRoleUpdate,
+      async execute(...args: unknown[]) {
+        const oldRole = args[0] as Role;
+        const newRole = args[1] as Role;
+        const changes: string[] = [];
+        if (oldRole.name !== newRole.name) {
+          changes.push(`Name: \`${oldRole.name}\` → \`${newRole.name}\``);
+        }
+        if (oldRole.permissions.bitfield !== newRole.permissions.bitfield) {
+          changes.push("Permissions updated");
+        }
+        if (oldRole.color !== newRole.color) changes.push("Color changed");
+        if (oldRole.hoist !== newRole.hoist) changes.push(`Hoist: ${newRole.hoist}`);
+        if (oldRole.mentionable !== newRole.mentionable) {
+          changes.push(`Mentionable: ${newRole.mentionable}`);
+        }
+        if (!changes.length) return;
+
+        await writeModLog({
+          guildId: newRole.guild.id,
+          eventType: "role.update",
+          payload: { roleId: newRole.id, changes },
+        });
+        const embed = new EmbedBuilder()
+          .setColor(Colors.Purple)
+          .setTitle("Role / permissions updated")
+          .setDescription(`${newRole}`)
+          .addFields({ name: "Changes", value: changes.join("\n").slice(0, 1000) })
+          .setTimestamp();
+        await sendLogEmbed(newRole.guild, "memberLogChannelId", embed);
+      },
+    },
     {
       name: Events.MessageDelete,
       async execute(...args: unknown[]) {

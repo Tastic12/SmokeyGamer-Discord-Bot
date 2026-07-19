@@ -20,6 +20,8 @@ const welcomeModule: BotModule = {
           }
 
           if (!settings.welcomeEnabled || !settings.welcomeChannelId) return;
+          // Avoid double posts when welcome and member logs share a channel
+          if (settings.welcomeChannelId === settings.memberLogChannelId) return;
 
           const channel = await member.guild.channels.fetch(settings.welcomeChannelId).catch(() => null);
           if (!channel || channel.type !== ChannelType.GuildText) return;
