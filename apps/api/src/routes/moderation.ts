@@ -1,0 +1,317 @@
+import type { FastifyPluginAsync } from "fastify";
+import { prisma } from "@smokey/db";
+import { GuildSettingsSchema } from "@smokey/shared";
+import { fetchUserGuilds, hasManageGuild } from "../lib/discord.js";
+import { requireSession } from "../lib/session.js";
+import {
+  banMember,
+  botGuilds,
+  getGuildChannels,
+  getGuildMember,
+  getGuildRoles,
+  kickMember,
+  searchGuildMembers,
+  setLockdown,
+  timeoutMember,
+} from "../lib/bot-discord.js";
+import { createModCase } from "../services/cases.js";
+
+async function ensureAccess(accessToken: string, guildId: string) {
+  const guilds = await fetchUserGuilds(accessToken);
+  const guild = guilds.find((g) => g.id === guildId);
+  if (!guild || (!guild.owner && !hasManageGuild(guild.permissions))) {
+    throw Object.assign(new Error("Forbidden"), { statusCode: 403 });
+  }
+  return guild;
+}
+
+function parseDuration(input: string | undefined): number | undefined {
+  if (!input) return undefined;
+  const match = /^(\d+)(s|m|h|d)$/i.exec(input.trim());
+  if (!match) return undefined;
+  const n = Number(match[1]);
+  const unit = match[2]!.toLowerCase();
+  const mult = unit === "s" ? 1 : unit === "m" ? 60 : unit === "h" ? 3600 : 86400;
+  return n * mult;
+}
+
+export const moderationRoutes: FastifyPluginAsync = async (app) => {
+  app.get("/bot-guilds", async (req) => {
+    await requireSession(req);
+    return botGuilds();
+  });
+
+  app.get<{ Params: { guildId: string } }>("/:guildId/meta", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+
+    const [channels, roles, settingsRow] = await Promise.all([
+      getGuildChannels(req.params.guildId),
+      getGuildRoles(req.params.guildId),
+      prisma.guild.findUnique({ where: { id: req.params.guildId } }),
+    ]);
+
+    const settings = settingsRow
+      ? GuildSettingsSchema.parse(settingsRow.settings ?? {})
+      : null;
+
+    return {
+      channels: channels
+        .filter((c) => [0, 5].includes(c.type))
+        .map((c) => ({ id: c.id, name: c.name, type: c.type }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      roles: roles
+        .filter((r) => r.name !== "@everyone")
+        .map((r) => ({ id: r.id, name: r.name, position: r.position }))
+        .sort((a, b) => b.position - a.position),
+      settings,
+    };
+  });
+
+  app.get<{ Params: { guildId: string }; Querystring: { q?: string } }>(
+    "/:guildId/members/search",
+    async (req) => {
+      const session = await requireSession(req);
+      await ensureAccess(session.accessToken, req.params.guildId);
+      const q = (req.query.q ?? "").trim();
+      if (q.length < 1) return [];
+
+      // Discord snowflake lookup
+      if (/^\d{16,20}$/.test(q)) {
+        try {
+          const m = await getGuildMember(req.params.guildId, q);
+          return [
+            {
+              id: m.user?.id ?? q,
+              username: m.user?.username ?? "unknown",
+              displayName: m.nick || m.user?.global_name || m.user?.username || "unknown",
+              avatar: m.user?.avatar ?? null,
+              roles: m.roles,
+            },
+          ];
+        } catch {
+          return [];
+        }
+      }
+
+      const members = await searchGuildMembers(req.params.guildId, q);
+      return members.map((m) => ({
+        id: m.user?.id,
+        username: m.user?.username,
+        displayName: m.nick || m.user?.global_name || m.user?.username,
+        avatar: m.user?.avatar ?? null,
+        roles: m.roles,
+      }));
+    },
+  );
+
+  app.get<{ Params: { guildId: string; userId: string } }>(
+    "/:guildId/members/:userId",
+    async (req) => {
+      const session = await requireSession(req);
+      await ensureAccess(session.accessToken, req.params.guildId);
+
+      const [member, warnings, cases, punishments, notes] = await Promise.all([
+        getGuildMember(req.params.guildId, req.params.userId),
+        prisma.warning.findMany({
+          where: { guildId: req.params.guildId, targetId: req.params.userId },
+          orderBy: { createdAt: "desc" },
+          take: 20,
+          include: { case: true },
+        }),
+        prisma.case.findMany({
+          where: { guildId: req.params.guildId, targetId: req.params.userId },
+          orderBy: { caseNumber: "desc" },
+          take: 20,
+        }),
+        prisma.punishment.findMany({
+          where: {
+            guildId: req.params.guildId,
+            targetId: req.params.userId,
+            active: true,
+          },
+        }),
+        prisma.staffNote.findMany({
+          where: { guildId: req.params.guildId, targetId: req.params.userId },
+          orderBy: { createdAt: "desc" },
+          take: 20,
+        }),
+      ]);
+
+      return {
+        member: {
+          id: member.user?.id,
+          username: member.user?.username,
+          displayName: member.nick || member.user?.global_name || member.user?.username,
+          avatar: member.user?.avatar ?? null,
+          roles: member.roles,
+          joinedAt: member.joined_at,
+          timedOutUntil: member.communication_disabled_until,
+        },
+        warnings,
+        cases,
+        punishments,
+        notes,
+        activeWarningCount: warnings.filter((w) => w.active).length,
+      };
+    },
+  );
+
+  app.post<{
+    Params: { guildId: string };
+    Body: { userId: string; reason?: string; note?: string };
+  }>("/:guildId/actions/warn", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+    const reason = req.body.reason?.trim() || "No reason provided";
+    const created = await createModCase({
+      guildId: req.params.guildId,
+      targetId: req.body.userId,
+      moderatorId: session.userId,
+      type: "WARN",
+      reason,
+    });
+    if (req.body.note?.trim()) {
+      await prisma.staffNote.create({
+        data: {
+          guildId: req.params.guildId,
+          caseId: created.id,
+          targetId: req.body.userId,
+          authorId: session.userId,
+          content: req.body.note.trim(),
+        },
+      });
+    }
+    return { ok: true, caseNumber: created.caseNumber };
+  });
+
+  app.post<{
+    Params: { guildId: string };
+    Body: { userId: string; duration?: string; reason?: string };
+  }>("/:guildId/actions/timeout", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+    const seconds = parseDuration(req.body.duration) ?? 3600;
+    const reason = req.body.reason?.trim() || "No reason provided";
+    const until = new Date(Date.now() + Math.min(seconds, 28 * 24 * 3600) * 1000).toISOString();
+    await timeoutMember(req.params.guildId, req.body.userId, until, reason);
+    const created = await createModCase({
+      guildId: req.params.guildId,
+      targetId: req.body.userId,
+      moderatorId: session.userId,
+      type: "TIMEOUT",
+      reason,
+      durationSeconds: seconds,
+    });
+    return { ok: true, caseNumber: created.caseNumber };
+  });
+
+  app.post<{
+    Params: { guildId: string };
+    Body: { userId: string; reason?: string };
+  }>("/:guildId/actions/kick", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+    const reason = req.body.reason?.trim() || "No reason provided";
+    const created = await createModCase({
+      guildId: req.params.guildId,
+      targetId: req.body.userId,
+      moderatorId: session.userId,
+      type: "KICK",
+      reason,
+    });
+    await kickMember(req.params.guildId, req.body.userId, reason);
+    return { ok: true, caseNumber: created.caseNumber };
+  });
+
+  app.post<{
+    Params: { guildId: string };
+    Body: { userId: string; reason?: string; duration?: string };
+  }>("/:guildId/actions/ban", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+    const reason = req.body.reason?.trim() || "No reason provided";
+    const durationSeconds = parseDuration(req.body.duration);
+    await banMember(req.params.guildId, req.body.userId, reason);
+    const created = await createModCase({
+      guildId: req.params.guildId,
+      targetId: req.body.userId,
+      moderatorId: session.userId,
+      type: "BAN",
+      reason,
+      durationSeconds,
+    });
+    return { ok: true, caseNumber: created.caseNumber };
+  });
+
+  app.post<{
+    Params: { guildId: string };
+    Body: { userId: string; reason?: string };
+  }>("/:guildId/actions/unmute", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+    const reason = req.body.reason?.trim() || "Timeout removed";
+    await timeoutMember(req.params.guildId, req.body.userId, null, reason);
+    await prisma.punishment.updateMany({
+      where: {
+        guildId: req.params.guildId,
+        targetId: req.body.userId,
+        type: "TIMEOUT",
+        active: true,
+      },
+      data: { active: false },
+    });
+    const created = await createModCase({
+      guildId: req.params.guildId,
+      targetId: req.body.userId,
+      moderatorId: session.userId,
+      type: "UNMUTE",
+      reason,
+    });
+    return { ok: true, caseNumber: created.caseNumber };
+  });
+
+  app.post<{
+    Params: { guildId: string };
+    Body: { locked: boolean };
+  }>("/:guildId/actions/lockdown", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+    const settingsRow = await prisma.guild.findUnique({ where: { id: req.params.guildId } });
+    const settings = GuildSettingsSchema.parse(settingsRow?.settings ?? {});
+    const actions = await setLockdown(
+      req.params.guildId,
+      req.body.locked,
+      settings.raidSlowmodeSeconds,
+    );
+    await prisma.modLog.create({
+      data: {
+        guildId: req.params.guildId,
+        eventType: req.body.locked ? "dashboard.lockdown" : "dashboard.unlock",
+        actorId: session.userId,
+        payload: { actions: actions.slice(0, 50) },
+      },
+    });
+    return { ok: true, actions: actions.length };
+  });
+
+  app.get<{ Params: { guildId: string } }>("/:guildId/overview", async (req) => {
+    const session = await requireSession(req);
+    await ensureAccess(session.accessToken, req.params.guildId);
+    const guildId = req.params.guildId;
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    const [openCases, activePunishments, recentLogs, warnsToday] = await Promise.all([
+      prisma.case.count({ where: { guildId, status: "OPEN" } }),
+      prisma.punishment.count({ where: { guildId, active: true } }),
+      prisma.modLog.findMany({
+        where: { guildId },
+        orderBy: { createdAt: "desc" },
+        take: 8,
+      }),
+      prisma.warning.count({ where: { guildId, createdAt: { gte: since } } }),
+    ]);
+
+    return { openCases, activePunishments, warnsToday, recentLogs };
+  });
+};

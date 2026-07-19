@@ -7,6 +7,8 @@ import rateLimit from "@fastify/rate-limit";
 import websocket from "@fastify/websocket";
 import { authRoutes } from "./routes/auth.js";
 import { guildRoutes } from "./routes/guilds.js";
+import { moderationRoutes } from "./routes/moderation.js";
+import { organizerRoutes } from "./routes/organizer.js";
 import { registerWs } from "./ws.js";
 
 config({ path: resolve(process.cwd(), "../../.env") });
@@ -37,8 +39,19 @@ async function main() {
 
   app.get("/health", async () => ({ ok: true, service: "smokey-api" }));
 
+  app.setErrorHandler((err: unknown, _req, reply) => {
+    const e = err as Error & { statusCode?: number };
+    const status = e.statusCode ?? 500;
+    reply.status(status).send({
+      error: e.message ?? "Internal Server Error",
+      statusCode: status,
+    });
+  });
+
   await app.register(authRoutes, { prefix: "/auth" });
   await app.register(guildRoutes, { prefix: "/guilds" });
+  await app.register(moderationRoutes, { prefix: "/guilds" });
+  await app.register(organizerRoutes, { prefix: "/organizer" });
   await registerWs(app);
 
   await app.listen({ port, host });

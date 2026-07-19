@@ -16,19 +16,33 @@ type Settings = {
   messageLogChannelId: string | null;
   memberLogChannelId: string | null;
   raidAlertChannelId: string | null;
-  reasonRequired: boolean;
-  dmOnPunish: boolean;
+  modAlertRoleId: string | null;
+};
+
+type Meta = {
+  channels: Array<{ id: string; name: string }>;
+  roles: Array<{ id: string; name: string }>;
 };
 
 export default function SettingsPage() {
   const params = useParams<{ guildId: string }>();
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [meta, setMeta] = useState<Meta | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch(`${API_URL}/guilds/${params.guildId}/settings`, { credentials: "include" })
-      .then((r) => r.json())
-      .then(setSettings)
+    Promise.all([
+      fetch(`${API_URL}/guilds/${params.guildId}/settings`, { credentials: "include" }).then((r) =>
+        r.json(),
+      ),
+      fetch(`${API_URL}/guilds/${params.guildId}/meta`, { credentials: "include" }).then((r) =>
+        r.json(),
+      ),
+    ])
+      .then(([s, m]) => {
+        setSettings(s);
+        setMeta(m);
+      })
       .catch(() => setStatus("Failed to load settings"));
   }, [params.guildId]);
 
@@ -47,9 +61,13 @@ export default function SettingsPage() {
 
   if (!settings) return <p className="muted">{status ?? "Loading…"}</p>;
 
+  const channelOptions = meta?.channels ?? [];
+  const roleOptions = meta?.roles ?? [];
+
   return (
     <section className="panel">
       <h2>Server settings</h2>
+      <p className="muted">Pick channels and roles from the lists — no copying IDs.</p>
       <form className="stack" onSubmit={save}>
         <label>
           <span>AutoMod enabled</span>
@@ -83,6 +101,86 @@ export default function SettingsPage() {
             onChange={(e) => setSettings({ ...settings, blockScams: e.target.checked })}
           />
         </label>
+
+        <label>
+          Mod log channel
+          <select
+            value={settings.modLogChannelId ?? ""}
+            onChange={(e) =>
+              setSettings({ ...settings, modLogChannelId: e.target.value || null })
+            }
+          >
+            <option value="">None</option>
+            {channelOptions.map((c) => (
+              <option key={c.id} value={c.id}>
+                #{c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Message log channel
+          <select
+            value={settings.messageLogChannelId ?? ""}
+            onChange={(e) =>
+              setSettings({ ...settings, messageLogChannelId: e.target.value || null })
+            }
+          >
+            <option value="">None</option>
+            {channelOptions.map((c) => (
+              <option key={c.id} value={c.id}>
+                #{c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Member log channel
+          <select
+            value={settings.memberLogChannelId ?? ""}
+            onChange={(e) =>
+              setSettings({ ...settings, memberLogChannelId: e.target.value || null })
+            }
+          >
+            <option value="">None</option>
+            {channelOptions.map((c) => (
+              <option key={c.id} value={c.id}>
+                #{c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Raid alert channel
+          <select
+            value={settings.raidAlertChannelId ?? ""}
+            onChange={(e) =>
+              setSettings({ ...settings, raidAlertChannelId: e.target.value || null })
+            }
+          >
+            <option value="">None</option>
+            {channelOptions.map((c) => (
+              <option key={c.id} value={c.id}>
+                #{c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Raid alert role
+          <select
+            value={settings.modAlertRoleId ?? ""}
+            onChange={(e) => setSettings({ ...settings, modAlertRoleId: e.target.value || null })}
+          >
+            <option value="">None</option>
+            {roleOptions.map((r) => (
+              <option key={r.id} value={r.id}>
+                @{r.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
         <label>
           Raid join threshold
           <input
@@ -103,52 +201,7 @@ export default function SettingsPage() {
             }
           />
         </label>
-        <label>
-          Raid slowmode (seconds)
-          <input
-            type="number"
-            value={settings.raidSlowmodeSeconds}
-            onChange={(e) =>
-              setSettings({ ...settings, raidSlowmodeSeconds: Number(e.target.value) })
-            }
-          />
-        </label>
-        <label>
-          Mod log channel ID
-          <input
-            value={settings.modLogChannelId ?? ""}
-            onChange={(e) =>
-              setSettings({ ...settings, modLogChannelId: e.target.value || null })
-            }
-          />
-        </label>
-        <label>
-          Message log channel ID
-          <input
-            value={settings.messageLogChannelId ?? ""}
-            onChange={(e) =>
-              setSettings({ ...settings, messageLogChannelId: e.target.value || null })
-            }
-          />
-        </label>
-        <label>
-          Member log channel ID
-          <input
-            value={settings.memberLogChannelId ?? ""}
-            onChange={(e) =>
-              setSettings({ ...settings, memberLogChannelId: e.target.value || null })
-            }
-          />
-        </label>
-        <label>
-          Raid alert channel ID
-          <input
-            value={settings.raidAlertChannelId ?? ""}
-            onChange={(e) =>
-              setSettings({ ...settings, raidAlertChannelId: e.target.value || null })
-            }
-          />
-        </label>
+
         <div className="row">
           <button className="btn" type="submit">
             Save settings

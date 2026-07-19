@@ -6,6 +6,7 @@ import {
   StaffRank,
 } from "@smokey/shared";
 import { fetchUserGuilds, hasManageGuild } from "../lib/discord.js";
+import { botGuilds } from "../lib/bot-discord.js";
 import { requireSession } from "../lib/session.js";
 import { broadcast } from "../ws.js";
 
@@ -25,9 +26,14 @@ export const guildRoutes: FastifyPluginAsync = async (app) => {
     const session = await requireSession(req);
     const discordGuilds = await fetchUserGuilds(session.accessToken);
     const manageable = discordGuilds.filter((g) => g.owner || hasManageGuild(g.permissions));
-    const botGuildIds = new Set(
-      (await prisma.guild.findMany({ select: { id: true } })).map((g) => g.id),
-    );
+    let botGuildIds = new Set<string>();
+    try {
+      botGuildIds = new Set((await botGuilds()).map((g) => g.id));
+    } catch {
+      botGuildIds = new Set(
+        (await prisma.guild.findMany({ select: { id: true } })).map((g) => g.id),
+      );
+    }
 
     return manageable.map((g) => ({
       id: g.id,
@@ -36,6 +42,7 @@ export const guildRoutes: FastifyPluginAsync = async (app) => {
       botPresent: botGuildIds.has(g.id),
     }));
   });
+
 
   app.get<{ Params: { guildId: string } }>("/:guildId/settings", async (req) => {
     const session = await requireSession(req);

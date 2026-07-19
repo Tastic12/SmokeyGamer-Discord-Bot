@@ -4,12 +4,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const links = [
-  { href: "", label: "Overview" },
+  { href: "", label: "Home" },
+  { href: "/moderate", label: "Moderate" },
   { href: "/settings", label: "Settings" },
+  { href: "/filters", label: "Filters" },
   { href: "/cases", label: "Cases" },
   { href: "/punishments", label: "Punishments" },
-  { href: "/filters", label: "Filters" },
   { href: "/logs", label: "Logs" },
+  { href: "/organize", label: "Organize Server" },
 ];
 
 export function GuildNav({ guildId }: { guildId: string }) {
