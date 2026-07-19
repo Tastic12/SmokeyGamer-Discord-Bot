@@ -104,26 +104,25 @@ export function buildPlan(
       const lower = r.name.toLowerCase();
       const has = (key: string) => template.roles.some((x) => x.key === key);
       let templateKey: string | null = null;
-      if (/^owner$|server owner/.test(lower) && has("owner")) templateKey = "owner";
-      else if (/newcomer|newbie|new\s*member/.test(lower) && has("newcomer")) templateKey = "newcomer";
-      else if (/judge/.test(lower) && has("judge")) templateKey = "judge";
+
+      // Owner is exact-name only — never map Judge/Admin → Owner
+      if (/^owners?$/.test(lower) && has("owner")) templateKey = "owner";
+      else if (/^judges?$/.test(lower) && has("judges")) templateKey = "judges";
+      else if (/^judges?$/.test(lower) && has("judge")) templateKey = "judge";
       else if (/solicitor/.test(lower) && has("solicitors")) templateKey = "solicitors";
-      else if (/peasant/.test(lower) && has("peasants")) templateKey = "peasants";
-      else if (/(admin|owner|mod|staff|judge)/.test(lower)) {
-        if (has("owner")) templateKey = "owner";
-        else if (has("judge")) templateKey = "judge";
+      else if (/^(deejay|dj)$/.test(lower) && has("deejay")) templateKey = "deejay";
+      else if (/peasant|very\s*smart|server\s*developer/.test(lower)) {
+        templateKey = null; // leave alone / skip
+      } else if (/^(admin|moderator|mod|staff)$/.test(lower)) {
+        if (has("judges")) templateKey = "judges";
         else if (has("admin")) templateKey = "admin";
         else if (has("mod")) templateKey = "mod";
-      } else if (/(friend|homie|close|gamer|gaming|solicitor)/.test(lower)) {
-        if (has("member")) templateKey = "member";
-        else if (has("solicitors")) templateKey = "solicitors";
-        else if (has("friends")) templateKey = "friends";
-      } else if (/(people|member|verified|peasant)/.test(lower)) {
-        if (has("member")) templateKey = "member";
-        else if (has("newcomer")) templateKey = "newcomer";
-        else if (has("peasants")) templateKey = "peasants";
-        else if (has("people")) templateKey = "people";
+      } else if (/friend|homie|gamer/.test(lower) && has("friends")) {
+        templateKey = "friends";
+      } else if (/^(member|people)$/.test(lower) && has("member")) {
+        templateKey = "member";
       }
+
       return { oldRoleId: r.id, oldName: r.name, templateKey };
     });
 
@@ -236,6 +235,8 @@ export async function applyTemplate(options: {
       if (mappedKey) keys.add(mappedKey);
     }
     for (const key of keys) {
+      // Owner role is only for the Discord server owner — never mass-assign
+      if (key === "owner" && member.user.id !== guildInfo.owner_id) continue;
       const newRoleId = roleIdByKey.get(key);
       if (!newRoleId || member.roles.includes(newRoleId)) continue;
       await addRole(guildId, member.user.id, newRoleId, "Server organizer role mapping").catch(
@@ -269,22 +270,18 @@ export async function applyTemplate(options: {
     log.push(`channels.archived:${archived}`);
   }
 
-  // Wire bot settings: #welcome + Newcomer auto-role; owner for staff alerts
+  // Wire bot settings: #welcome; Judges for mod alerts; no auto Peasants/Newcomer
   const welcomeId =
     channelIdByKey.get("welcome") ?? channelIdByKey.get("joins");
   const staffLogId =
     channelIdByKey.get("owner-chat") ??
     channelIdByKey.get("admin-logs") ??
     channelIdByKey.get("mod-logs");
-  const autoRoleId =
-    roleIdByKey.get("newcomer") ??
-    roleIdByKey.get("peasants") ??
-    roleIdByKey.get("people") ??
-    roleIdByKey.get("member");
   const ownerRoleId2 = roleIdByKey.get("owner");
+  const judgesRoleId =
+    roleIdByKey.get("judges") ?? roleIdByKey.get("judge");
   const staffRoleId =
-    ownerRoleId2 ??
-    roleIdByKey.get("judge") ??
+    judgesRoleId ??
     roleIdByKey.get("admin") ??
     roleIdByKey.get("mod");
 
@@ -298,7 +295,7 @@ export async function applyTemplate(options: {
     ...current,
     welcomeEnabled: Boolean(welcomeId ?? current.welcomeChannelId),
     welcomeChannelId: welcomeId ?? current.welcomeChannelId,
-    autoRoleId: autoRoleId ?? current.autoRoleId,
+    autoRoleId: null,
     modLogChannelId: staffLogId ?? current.modLogChannelId,
     messageLogChannelId: staffLogId ?? current.messageLogChannelId,
     memberLogChannelId: welcomeId ?? current.memberLogChannelId,
@@ -317,10 +314,11 @@ export async function applyTemplate(options: {
       create: { guildId, roleId: ownerRoleId2, rank: 50 },
       update: { rank: 50 },
     });
-  } else if (staffRoleId) {
+  }
+  if (judgesRoleId) {
     await prisma.staffRole.upsert({
-      where: { guildId_roleId: { guildId, roleId: staffRoleId } },
-      create: { guildId, roleId: staffRoleId, rank: 40 },
+      where: { guildId_roleId: { guildId, roleId: judgesRoleId } },
+      create: { guildId, roleId: judgesRoleId, rank: 40 },
       update: { rank: 40 },
     });
   }
@@ -430,11 +428,10 @@ function roleNameAliases(canonical: string): string[] {
   const n = canonical.toLowerCase();
   const map: Record<string, string[]> = {
     owner: ["owner", "owners"],
-    member: ["member", "members"],
-    newcomer: ["newcomer", "newcomers", "newbie"],
     judge: ["judge", "judges"],
+    judges: ["judge", "judges"],
     solicitors: ["solicitors", "solicitor"],
-    peasants: ["peasants", "peasant"],
+    deejay: ["deejay", "dj", "dee-jay"],
   };
   return map[n] ?? [n];
 }

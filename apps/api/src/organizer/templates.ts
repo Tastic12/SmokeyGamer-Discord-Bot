@@ -29,33 +29,41 @@ export type ServerTemplate = {
 
 /**
  * Smokey Friends Gaming — Welcome → General → Showcases → Owner, plus AFK.
- * Newcomer = just joined (sees #welcome). Member = community. Owner = private lounge.
- * Game-updates channel is ready for a future Steam API feed.
+ * Roles: Owner (one person) · Judge (staff, many) · Solicitors · Deejay.
+ * Reuses existing Judge / Solicitors / Deejay; does not create Peasants.
  */
 export const SMOKEY_FRIENDS_GAMING: ServerTemplate = {
   id: "smokey-friends-gaming",
   name: "Smokey Friends Gaming",
   description:
-    "Welcome (new joiners) + announcements & game-updates, general/clips/music, showcases, owner-only lounge + AFK.",
+    "Owner (solo) + Judge staff + Solicitors + Deejay. Welcome/general/clips/music/showcases, owner lounge, AFK.",
   roles: [
     {
       key: "owner",
       name: "Owner",
       color: 0xf1c40f,
       hoist: true,
+      // Display + owner lounge; true ownership stays with Discord server owner
       permissions: "8",
     },
     {
-      key: "member",
-      name: "Member",
-      color: 0x2ecc71,
+      key: "judges",
+      name: "Judge",
+      color: 0xe74c3c,
+      hoist: true,
+      permissions: "1099780068534",
+    },
+    {
+      key: "solicitors",
+      name: "Solicitors",
+      color: 0x3498db,
       hoist: true,
       permissions: "0",
     },
     {
-      key: "newcomer",
-      name: "Newcomer",
-      color: 0x95a5a6,
+      key: "deejay",
+      name: "Deejay",
+      color: 0x9b59b6,
       hoist: true,
       permissions: "0",
     },
@@ -67,8 +75,7 @@ export const SMOKEY_FRIENDS_GAMING: ServerTemplate = {
       name: "welcome",
       type: "text",
       parentKey: "cat_welcome",
-      topic: "New joiners only — say hi here. Staff can see this too.",
-      access: ["owner", "newcomer"],
+      topic: "Welcome new people — say hi here",
     },
     {
       key: "announcements",
@@ -76,7 +83,7 @@ export const SMOKEY_FRIENDS_GAMING: ServerTemplate = {
       type: "text",
       parentKey: "cat_welcome",
       topic: "Server announcements",
-      sendAccess: ["owner"],
+      sendAccess: ["owner", "judges"],
     },
     {
       key: "game-updates",
@@ -84,7 +91,7 @@ export const SMOKEY_FRIENDS_GAMING: ServerTemplate = {
       type: "text",
       parentKey: "cat_welcome",
       topic: "Game / Steam updates (feed coming soon)",
-      sendAccess: ["owner"],
+      sendAccess: ["owner", "judges"],
     },
 
     { key: "cat_general", name: "GENERAL", type: "category" },

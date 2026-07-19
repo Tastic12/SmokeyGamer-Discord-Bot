@@ -137,11 +137,13 @@ export default function OrganizePage() {
   const templateKeys = Array.from(
     new Set([
       "owner",
-      "member",
-      "newcomer",
+      "judges",
+      "solicitors",
+      "deejay",
       "admin",
       "mod",
       "friends",
+      "member",
       ...(plan?.createRoles.map((r) => r.key) ?? []),
       ...(plan?.reuseRoles.map((r) => r.key) ?? []),
     ]),
@@ -321,7 +323,11 @@ export default function OrganizePage() {
           </ul>
 
           <h4>Map old roles → template roles</h4>
-          <p className="muted">People keep access; we add the mapped role (old role stays).</p>
+          <p className="muted">
+            People keep their old role; we can also add the mapped template role.{" "}
+            <strong>Owner</strong> is only ever given to the Discord server owner — Judge stays
+            Judge. Leave Peasants / Very Smart / Server Developer as Skip.
+          </p>
           <table className="table">
             <thead>
               <tr>
