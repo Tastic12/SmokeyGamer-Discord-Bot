@@ -11,6 +11,11 @@ import { getMemberRank } from "../lib/guild-config.js";
 import { logger } from "../lib/logger.js";
 import type { BotEvent } from "../types.js";
 
+function inviteUrl(): string {
+  const clientId = process.env.DISCORD_CLIENT_ID ?? "YOUR_CLIENT_ID";
+  return `https://discord.com/api/oauth2/authorize?client_id=${clientId}&permissions=1099780068534&scope=bot%20applications.commands`;
+}
+
 async function handleChatInput(
   interaction: ChatInputCommandInteraction,
   client: SmokeyClient,
@@ -18,15 +23,13 @@ async function handleChatInput(
   const command = client.commands.get(interaction.commandName);
   if (!command) return;
 
-  // Prefer guildId over cached guild — cache can be empty briefly after deploy.
-  const guildId = interaction.guildId;
-  if (!guildId) {
-    // Allow non-moderation utility commands in DMs
-    if (command.data.name === "ping") {
-      try {
-        await command.execute(interaction, client);
-      } catch (err) {
-        logger.error({ err, command: command.data.name }, "Command error");
+  // Ping never needs guild membership / cache.
+  if (command.data.name === "ping") {
+    try {
+      await command.execute(interaction, client);
+    } catch (err) {
+      logger.error({ err, command: command.data.name }, "Command error");
+      if (!interaction.replied && !interaction.deferred) {
         await interaction
           .reply({
             content: "Something went wrong running that command.",
@@ -34,9 +37,12 @@ async function handleChatInput(
           })
           .catch(() => null);
       }
-      return;
     }
+    return;
+  }
 
+  const guildId = interaction.guildId;
+  if (!guildId) {
     await interaction.reply({
       content: "This command can only be used in a server.",
       flags: MessageFlags.Ephemeral,
@@ -44,15 +50,30 @@ async function handleChatInput(
     return;
   }
 
-  const guild =
-    interaction.guild ?? (await client.guilds.fetch(guildId).catch(() => null));
+  let guild = interaction.guild;
   if (!guild) {
-    await interaction.reply({
-      content:
-        "I can't see this server yet. Kick/re-invite the bot, or wait a few seconds and try again.",
-      flags: MessageFlags.Ephemeral,
-    });
-    return;
+    try {
+      guild = await client.guilds.fetch(guildId);
+    } catch (err) {
+      logger.warn(
+        {
+          err,
+          guildId,
+          cachedGuilds: [...client.guilds.cache.keys()],
+        },
+        "Guild fetch failed for interaction",
+      );
+      await interaction.reply({
+        content: [
+          "I'm not in this server yet (slash commands can appear before the bot is invited).",
+          "",
+          "Invite me with this link, then try again:",
+          inviteUrl(),
+        ].join("\n"),
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
   }
 
   let member: GuildMember;
@@ -61,7 +82,8 @@ async function handleChatInput(
       interaction.member instanceof GuildMember
         ? interaction.member
         : await guild.members.fetch(interaction.user.id);
-  } catch {
+  } catch (err) {
+    logger.warn({ err, guildId, userId: interaction.user.id }, "Member fetch failed");
     await interaction.reply({
       content: "Couldn't load your member profile in this server. Try again in a moment.",
       flags: MessageFlags.Ephemeral,

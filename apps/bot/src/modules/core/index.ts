@@ -17,8 +17,21 @@ const coreModule: BotModule = {
       once: true,
       async execute(...args: unknown[]) {
         const readyClient = args[0] as SmokeyClient;
-        logger.info(`Logged in as ${readyClient.user?.tag}`);
-        for (const guild of readyClient.guilds.cache.values()) {
+        const guilds = [...readyClient.guilds.cache.values()];
+        logger.info(
+          {
+            tag: readyClient.user?.tag,
+            guildCount: guilds.length,
+            guilds: guilds.map((g) => ({ id: g.id, name: g.name })),
+          },
+          "Bot ready",
+        );
+        if (guilds.length === 0) {
+          logger.warn(
+            "Bot is in 0 servers. Invite it with scope bot + applications.commands",
+          );
+        }
+        for (const guild of guilds) {
           await ensureGuild(guild.id, guild.name);
         }
       },
